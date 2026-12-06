@@ -200,6 +200,7 @@ Every paper goes through the same six stages. Each stage writes a trace entry (t
 | Grading memory | Error 0.46 vs 0.50 for the question average (marks out of 2) |
 | Demo pack (4 fictional papers) | 33 of 35 attempted answers located; 14 of 16 MCQs auto-marked, all correct; 81 s for 4 papers |
 | AI grading of written answers (4-paper demo set) | 17 of 19 exact, mean error 0.08 marks; all 12 routine answers exact; both differences flagged for review |
+| AI grading of written answers (real papers, 153 answers) | Error 0.71 of 2 marks, 44% exact. Stricter than the teacher (mean 0.92 vs 1.46), mainly from handwriting-reading errors. Memory examples: 0.74 → 0.71 |
 
 **What the numbers mean:**
 
@@ -215,6 +216,7 @@ Every paper goes through the same six stages. Each stage writes a trace entry (t
 - **Not finished alone.** The system is designed to *assist*. Roughly half of the answers still need a teacher's look on hard handwriting.
 - **Thresholds.** The review thresholds are provisional and have not been statistically calibrated on a large teacher-marked set.
 - **Gemini.** Written-answer grading needs a Gemini key, and the free tier has daily limits.
+- **AI grading on real handwriting.** On the 50-paper dataset the AI was stricter than the teacher (error 0.71 of 2 marks), and its review routing did not separate good from bad written-answer suggestions. So every written answer should be checked by the teacher.
 - **One student per file.** Splitting a combined scan of many students is not supported.
 
 ---

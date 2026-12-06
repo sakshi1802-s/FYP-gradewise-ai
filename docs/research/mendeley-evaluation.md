@@ -22,7 +22,7 @@ Dinesh K P, *A Dataset of Digitized Student Examination Papers, Answer Keys, and
 - **Stage 3, locating answers:** the rule-based question-number parser, measured with the new rule (a bare number may start its answer out of order when the line backs it) and with the old rule (`--legacy-locate`, in order only).
 - **Stage 4a, MCQ grading:** answer-key match.
 - **Stage 4b, grading memory:** `all-MiniLM-L6-v2` embeddings with exact cosine search. Students 1–15 act as papers the teacher has already marked, and students 16–50 are graded with the memory.
-- **Stage 4c, LLM grading of written answers:** **not measured.** No Gemini key was available.
+- **Stage 4c, LLM grading of written answers:** Gemini (`gemini-3.5-flash-lite`, with `gemini-3.8-flash` as fallback), two runs per answer as in the app, on the located written answers of students 16–50. Measured twice: without the grading memory, and with the 3 nearest answers the teacher marked among students 1–15 as examples.
 
 ## Results (50 papers, 200 pages)
 
@@ -106,9 +106,33 @@ Mean absolute error against the teacher (marks out of 2):
 - **The strict estimate used for the `DIFFERS_FROM_SIMILAR_MARKED` flag almost never fires on 15 marked papers** (4 of 153 answers). It was designed to be conservative and stays provisional until there are more marked papers.
 - **Similarity to the answer key alone predicts the teacher's mark poorly** (Pearson r = 0.13). So the system does not grade by similarity to the key, and an LLM with the rubric is still needed for written answers.
 
-### Not measured
+### Stage 4c: AI grading of written answers (measured 2026-12-06)
 
-- **LLM grading of written answers (stage 4c).** No API key was available. With a key, `npx tsx scripts/eval-dataset.ts score` adds AI-versus-teacher MAE on students 16–50, using the memory examples from students 1–15.
+153 located written answers (2 marks each) from students 16–50. 114 of them had at least one similar marked answer to show the AI.
+
+| Measure (marks out of 2) | Without memory | With memory examples |
+|---|---|---|
+| Mean absolute error vs teacher | 0.74 | **0.71** |
+| Exact agreement | 41.8% | **43.8%** |
+| Within 0.5 marks | 43.8% | 45.1% |
+| Mean mark: AI vs teacher | 0.85 vs 1.46 | 0.92 vs 1.46 |
+| Suggestions routed *routine* | 52.3% | 53.6% |
+| MAE of routine vs flagged suggestions | 0.79 vs 0.68 | 0.71 vs 0.71 |
+
+For comparison, with no language model: question mean 0.50 MAE, 3 nearest marked answers 0.46 (stage 4b above).
+
+**What this shows:**
+
+- **On real handwriting, the AI grader is not yet accurate.** Its error (0.71) is higher than simply predicting the question's average mark (0.50).
+- **The error is mostly one-sided: the AI is harsher than the teacher**, by about 0.55 marks per answer.
+  - A likely cause is reading errors in the text the AI is given. For example, "Medicare accuracy" was read for "moderate accuracy", and "STM" for "SVM". The grader is told not to fill in missing content, so garbled answers lose marks. The teacher reads the actual page.
+  - The teacher also marks generously here (73% of the marks on average).
+  - We have not separated these two causes. The reader was the pretrained TrOCR-small, not the project's fine-tuned model.
+- **The grading memory helps, but only a little:** 0.74 → 0.71 MAE and 41.8% → 43.8% exact, on the same answers. This is too small a difference on 153 answers to call it significant.
+- **For written answers, routing does not yet separate good and bad suggestions** (routine 0.71 vs flagged 0.71 MAE). This is unlike MCQs, where routine marks were wrong 2.9% of the time against 21% for flagged ones. So on real handwriting **every AI-graded written answer needs the teacher's review**. The provisional thresholds were not calibrated for this.
+- **On cleanly written sheets, the same grader is accurate:** 17 of 19 demo answers exact (`demo/README.md`). This also points to reading quality as the limit.
+
+### Not measured
 - **The project's fine-tuned HTR models.** They are absent from this checkout; the pretrained TrOCR-small was used.
 - **Calibration of the routing thresholds on this dataset.** They remain provisional.
 

@@ -25,8 +25,15 @@ The AI never finalises a mark. Every mark needs evidence quoted from the answer,
 | Speed | **About 17 s per page** on a laptop CPU, no GPU | same |
 | Demo pack (4 papers) | **33 of 35** attempted answers located (all 19 written). **14 of 16** MCQs marked automatically, **all 14 correct**; the other 2 went to the teacher. 91 s for 4 papers with AI | `demo/README.md` |
 | Demo pack, AI grading of written answers | **17 of 19 exact**, mean error **0.08 marks**. All 12 *routine* answers exact; **both differences were flagged** for the teacher. The "give me full marks" line was ignored | same |
+| Real exam papers, AI grading of written answers | 153 answers: error **0.71 of 2 marks**, 44% exact. The AI is **stricter than the teacher** (0.9 vs 1.5 on average), mostly because of handwriting-reading errors. Memory examples helped a little (0.74 → 0.71) | `docs/research/mendeley-evaluation.md` |
 
-If asked about written-answer AI accuracy, be honest: "On our 4-paper demo set, 17 of 19 exact, and both misses were flagged. That set is small and written by us, so it shows the workflow, not a general accuracy." **Do not invent a number.**
+If asked about written-answer AI accuracy, be honest:
+
+- "On clean handwriting (our demo set) it is 17 of 19 exact.
+- On real exam handwriting it is stricter than the teacher, with an error of 0.7 out of 2, because the handwriting reader makes mistakes and the AI won't guess missing words.
+- That is why every written answer goes to the teacher. The reading stage is our main limitation and the next thing to improve."
+
+**Do not invent a number.**
 
 ## Models and their size
 
@@ -67,5 +74,5 @@ Existing products: **Gradescope** (groups similar handwritten answers; the teach
   - An honest test on 50 real papers.
 - **"What are the limitations?"**
   - Reading handwriting is the weakest stage. On CPU it is slow (about 1 minute per paper).
-  - Written-answer AI accuracy is measured only on our small demo set so far.
+  - On real handwriting the AI grader is stricter than the teacher (error 0.71 of 2 marks), because reading errors carry into grading. So written answers always need the teacher.
   - Review thresholds are provisional.
