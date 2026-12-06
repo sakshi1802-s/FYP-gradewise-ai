@@ -17,6 +17,7 @@ const ICONS: Record<AuditAction, typeof History> = {
   'evaluation.answer_corrected': PencilLine,
   'evaluation.bulk_approved': CircleCheck,
   'results.exported': Download,
+  'student.updated': UserPen,
 };
 
 export function ActivityList({ events, compact = false }: { events: AuditEvent[]; compact?: boolean }) {

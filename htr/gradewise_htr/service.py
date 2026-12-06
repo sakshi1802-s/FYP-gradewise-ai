@@ -43,7 +43,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
-from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from .enhance import MODES, calibration_file, clean_line
@@ -163,6 +163,53 @@ def recognise_lines(images: list) -> list[tuple[dict, float, "Calibrator", str]]
     return out
 
 
+# ---------------------------------------------------------------- MCQ-constrained decoding
+# A multiple-choice answer is a short line: a question number and one option letter ("7. B").
+# Free decoding is unreliable on an isolated letter (a stylised D reads as "0" or "3") and on a lone
+# number ("5" reads as "s"). When the caller says which questions are MCQs and which options exist,
+# such lines are re-read by scoring every valid reading ("7. A" .. "7. D") against the line image with
+# the main model and keeping the most likely one. The probability of the winner among the valid
+# readings becomes the line's confidence, so a doubtful letter is flagged instead of guessed.
+# The full stop after the number is often read as an apostrophe or a quote ("2'a", "1' B"). A slash is not
+# accepted: "2/6" is more likely a mark written on the page than an answer.
+MCQ_LINE = re.compile(r"^\s*([0-9A-Za-z|]{1,3})\s*([.):,;'\"`‘’“”\-\s]*?)\s*([A-Za-z0-9]{1,2})\s*[.,)'\"]*\s*$")
+# Characters a handwritten digit is commonly misread as; a non-digit prefix must use only these.
+DIGIT_LIKE = set("0123456789sSiIlLoOzZgqbB|")
+MCQ_LOW = float(os.environ.get("HTR_MCQ_LOW", "0.8"))
+
+
+def mcq_line_numbers(text: str, numbers: list[int]) -> list[int] | None:
+    """The MCQ numbers a short free-decoded line may be the answer to, or None when it is not an MCQ answer line."""
+    m = MCQ_LINE.match(text)
+    if not m:
+        return None
+    num, sep, _ = m.groups()
+    # "Q3. B": the student wrote a question marker; "3n" from "3nd" (3. D) or "4c" from "4c.c." (4. C): the
+    # option letter ran into the number. Only the leading number counts, and only if it is an MCQ number.
+    lead = re.fullmatch(r"\d{1,3}", num) or re.fullmatch(r"[Qq]?(\d{1,2})[A-Za-z]?", num)
+    if lead:
+        n = int(lead.group(lead.lastindex or 0))
+        return [n] if n in numbers else None  # else: a short line under a written question
+    if sep.strip() and set(num) <= DIGIT_LIKE:
+        return numbers  # number misread ("s." for 5): let the image choose among the MCQ numbers
+    return None
+
+
+def constrain_mcq(image, text: str, choices: list[str], numbers: list[int]) -> dict | None:
+    nums = mcq_line_numbers(text, numbers)
+    if not nums:
+        return None
+    (rm, _), _fast = _get()
+    cands = [(n, c) for n in nums for c in choices]
+    lps = rm.score_candidates(image, [f"{n} . {c}" for n, c in cands])
+    top = max(lps)
+    z = sum(math.exp(x - top) for x in lps)
+    best = max(range(len(lps)), key=lambda i: lps[i])
+    n, c = cands[best]
+    p = math.exp(lps[best] - top) / z
+    return {"text": f"{n}. {c}", "confidence": round(p, 4), "lowConfidence": p < MCQ_LOW, "freeText": text}
+
+
 def _to_original(box, skew: float, w: int, h: int) -> list[int]:
     """Deskewed-page [x,y,w,h] -> [yMin,xMin,yMax,xMax] 0-1000 on the original page."""
     x, y, bw, bh = box
@@ -193,7 +240,7 @@ def health():
             "device": str(rm.device), "batchSize": BATCH, "segmentWorkers": SEGMENT_WORKERS}
 
 
-def _read_pages(pages, cancelled: threading.Event, report=lambda pages_read, waiting: None) -> list[dict] | None:
+def _read_pages(pages, cancelled: threading.Event, report=lambda pages_read, waiting: None, mcq: tuple[list[str], list[int]] | None = None) -> list[dict] | None:
     """Read every page; None if the caller went away (checked before each page), so an
     abandoned request never keeps the recogniser busy while other papers wait.
     `report(pages_read, waiting)` is called while waiting for the lock and after every page."""
@@ -216,12 +263,18 @@ def _read_pages(pages, cancelled: threading.Event, report=lambda pages_read, wai
             results = recognise_lines([ln.image for ln in sp.lines]) if sp.lines else []
             lines = []
             for ln, (r, conf, cal, version) in zip(sp.lines, results):
-                lines.append({
+                line = {
                     "index": ln.index, "box": _to_original(ln.box, sp.skew_deg, w, h), "text": r["text"],
                     "meanLogprob": round(r["mean_logprob"], 4), "minProb": round(r["min_prob"], 4),
-                    "confidence": round(conf, 4), "lowConfidence": conf < cal.low_threshold, "flags": ln.flags,
+                    "confidence": round(conf, 4), "lowConfidence": conf < cal.low_threshold, "flags": list(ln.flags),
                     "model": version,
-                })
+                }
+                fixed = constrain_mcq(ln.image, r["text"], *mcq) if mcq else None
+                if fixed:
+                    line.update(fixed)
+                    line["flags"].append("mcq_constrained")
+                    line["model"] = f"{_get()[0][0].version}+mcq"
+                lines.append(line)
             out_pages.append({"page": pg.number, "width": w, "height": h, "skewDeg": round(sp.skew_deg, 2),
                               "figures": len(sp.figures), "inkCoverage": sp.ink_coverage, "seconds": round(time.perf_counter() - t0, 2),
                               "lines": lines})
@@ -236,9 +289,16 @@ def _read_pages(pages, cancelled: threading.Event, report=lambda pages_read, wai
 
 
 @app.post("/v1/transcribe")
-async def transcribe(request: Request, file: UploadFile = File(...), x_htr_token: str | None = Header(default=None)):
+async def transcribe(request: Request, file: UploadFile = File(...), x_htr_token: str | None = Header(default=None),
+                     choices: str | None = Form(default=None), mcq_numbers: str | None = Form(default=None)):
+    """Optional MCQ hints: `choices` = "A,B,C,D", `mcq_numbers` = "1,2,...,20" (question numbers of the MCQs)."""
     if TOKEN and x_htr_token != TOKEN:
         raise HTTPException(401, "bad token")
+    mcq = None
+    if choices and mcq_numbers:
+        opts = [c.strip().upper() for c in choices.split(",") if re.fullmatch(r"[A-Za-z]", c.strip())][:8]
+        nums = [int(n) for n in mcq_numbers.split(",") if n.strip().isdigit()][:200]
+        mcq = (opts, nums) if opts and nums else None
     data = await file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "file too large")
@@ -265,7 +325,7 @@ async def transcribe(request: Request, file: UploadFile = File(...), x_htr_token
 
     watcher = asyncio.create_task(watch_client())
     try:
-        out_pages = await run_in_threadpool(_read_pages, pages, cancelled, report)
+        out_pages = await run_in_threadpool(_read_pages, pages, cancelled, report, mcq)
     finally:
         cancelled.set()
         watcher.cancel()

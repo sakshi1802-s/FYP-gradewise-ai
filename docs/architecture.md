@@ -1,84 +1,186 @@
-# GradeWise AI — Architecture
+# GradeWise AI: Architecture
 
-A modular monolith with a separate background worker. One TypeScript codebase, three npm workspaces.
+GradeWise is a modular monolith (one TypeScript codebase: `shared/`, `server/` and `client/`) with a background worker. A small Python service reads handwriting.
+
+**The short version:** a paper goes through **six stages**. **One named tool** does each stage, and every stage writes a trace entry on the paper. The teacher can see exactly which tool did what in the review screen, under "How this paper was processed".
+
+## 1. System at a glance
+
+```mermaid
+flowchart LR
+  T([Teacher<br/>React app]) -- "HTTPS + session cookie" --> API[Express API]
+  API -- "save original<br/>(private)" --> FS[(File storage<br/>local / GridFS)]
+  API -- "enqueue job" --> DB[(MongoDB)]
+  W[Worker<br/>pipeline stages 1–5] -- "claim job, save results" --> DB
+  W -- "page images" --> HTR[HTR service<br/>Python · TrOCR]
+  W -- "answer text + rubric" --> LLM[Gemini<br/>grading LLM]
+  W -- "embed + nearest neighbours" --> VDB[(Grading memory<br/>vector index in MongoDB)]
+  API -- "teacher decisions (stage 6)<br/>write-back" --> VDB
+```
+
+| Component | Technology | Job |
+|---|---|---|
+| Client | React 19, Vite, Tailwind, TanStack Query | Rubric builder, upload, review workspace, results, **student records** |
+| API | Node 22 + Express 5 | Auth, validation (zod contracts from `shared/`), owner-scoped access, uploads, teacher decisions |
+| Worker | Same codebase (`src/worker.ts`) | Runs pipeline stages 1–5 for each paper, from a MongoDB-backed job queue |
+| Database | MongoDB + Mongoose | Assessments, papers, evaluations, decisions, audit log, job queue, **grading memory vectors** |
+| HTR service | Python FastAPI + PyTorch, CPU | Line segmentation and TrOCR handwriting recognition, including MCQ-constrained decoding |
+| Grading LLM | Google Gemini, behind a vendor-neutral `AiProvider` interface | Grades **text** against the rubric and must quote evidence |
+| Embeddings | `all-MiniLM-L6-v2` (384-d), run locally in Node via ONNX (`@huggingface/transformers`) | Turns answers into vectors for the grading memory. No API key and no GPU |
+
+## 2. The pipeline: six stages, one tool each
+
+| # | Stage | Tool that acts | Input → output | Stored in |
+|---|---|---|---|---|
+| 1 | **Ingest** | Upload validator + private file storage | Uploaded PDF/images → validated originals (magic bytes, size, page count, SHA-256 duplicate check) | `Submission.files`, storage driver |
+| 2 | **Read** | **GradeWise HTR service** (TrOCR line recogniser). MCQ lines use **constrained decoding** over the valid options. Fallback: Gemini Vision, labelled as such, used only when the HTR service is offline | Page images → text lines with boxes and a confidence for each line | `Extraction` (raw lines kept) |
+| 3 | **Locate** | Rule-based question-number parser (`htr.ts`) | Lines → one answer per question, matched only by written question numbers (`Q2`, `2.`, `Ans 3`); nothing is guessed | `Extraction.answers` |
+| 4a | **Grade: MCQ** | **Answer-key match** (`mcq.ts`, plain code, no AI) | The option read → full marks or zero. An unclear option goes to the teacher and is never marked wrong | `Evaluation.ai` (`provider: rules`) |
+| 4b | **Grade: memory** | **Vector search** over answers this teacher already marked (`memory/`) | Answer embedding → the 3 most similar marked answers, plus similarity to the answer key | `Evaluation.ai.memory` |
+| 4c | **Grade: written** | **Gemini** with the rubric and the memory examples (`grade.ts`) | Answer text → marks per criterion, explanation, quoted evidence (run twice) | `Evaluation.ai` |
+| 5 | **Verify & route** | Deterministic rules (`routing.ts`, `text.ts`) | Quote check, mark bounds, run-to-run spread, disagreement with the memory, reading confidence → review level and reasons | `Evaluation.review` |
+| 6 | **Teacher review** | The teacher, in the review workspace | Approve / edit / reject. **The decision is written back to the grading memory** | `Evaluation.decision`, `AuditEvent`, `AnswerMemory` |
+
+Rules that hold at every stage:
+
+- **The AI never sets a final mark.** `decision.finalMarks` is written only by a signed-in teacher's action, and that action is audited.
+- **Every stage leaves a trace.** `Submission.pipeline[]` holds `{stage, tool, status: ok|fallback|skipped|failed, ms, detail}`. A wrong mark can therefore be traced to the stage that caused it: misread (2), wrongly located (3) or wrongly graded (4).
+- **Uncertainty goes to the teacher.** Any of these is flagged for review rather than guessed:
+  - low reading confidence;
+  - an unclear MCQ option;
+  - an unverifiable quote;
+  - disagreement between grading runs;
+  - disagreement with similar answers the teacher already marked.
+
+### Why MCQs skip the LLM
+
+A multiple-choice question has exactly one right answer, so an LLM adds cost and randomness and no value. Two steps replace it:
+
+1. **Stage 2, constrained decoding.** The HTR model scores each valid reading of the line ("5. A", "5. B", …) and keeps the most probable one. Its probability becomes the line's confidence.
+2. **Stage 4a, answer-key match.** A plain string comparison gives full marks or zero.
+
+The result is exact, instant, free and repeatable. On the Mendeley dataset this fixed the most common misreading: a stylised "D" read as "0" or "3" (see the evaluation report).
+
+## 3. Grading memory: where the vector database is used
+
+The supervisor asked where the vector database is used, at which stage, and which tool acts. The answer is the **grading memory**: a vector index of every written answer the teacher has already marked, kept per question.
+
+| When | Stage | What happens | Code |
+|---|---|---|---|
+| **Write** | 6, teacher review | When the teacher decides a written answer, its text is embedded (`all-MiniLM-L6-v2`, 384-d) and stored with the teacher's final marks. Reopening the decision deletes the entry. The answer key is stored once per question as a `reference` entry | `rememberDecision`, `forgetDecision` |
+| **Read** | 4b, before LLM grading | The answer is embedded, and the **k = 3 nearest marked answers to the same question** (cosine similarity ≥ 0.5) are retrieved. They go into the grading prompt as *teacher-marked examples* | `memoryContexts` |
+| **Check** | 5, verify & route | If at least 2 neighbours are very close (similarity ≥ 0.8), their similarity-weighted marks form an estimate. When the AI's suggestion differs from it by at least half the question's marks, the answer is flagged `DIFFERS_FROM_SIMILAR_MARKED` for review | `estimateFrom`, `routeReview` |
+
+**What it is for:** consistency with *this teacher's* marking. It works in three ways:
+
+- the grader sees how this teacher scored similar answers;
+- the teacher is warned when a suggestion breaks that pattern;
+- the memory grows as the teacher works, so later papers are graded with more context.
+
+The memory never sets marks itself.
+
+**Storage:** the vectors live in the `AnswerMemory` collection in the same MongoDB:
 
 ```
-Browser (React)  ──HTTPS, session cookie──▶  Express API  ──▶  MongoDB
-                                                │   ▲            ▲  (data + job queue [+ GridFS files])
-                                  private file  │   │ enqueue    │ claim / update
-                                  storage ◀─────┘   │            │
-                                                    └──── Worker ┴──▶ htr-service (Python, CPU): pages → lines → our TrOCR
-                                                                 └──▶ AI provider (Gemini): rubric grading of TEXT only
+{ owner, assessment, questionId, kind: 'reference'|'teacher_marked', evaluation, submission,
+  studentLabel, text, textHash, model, embedding: [384 floats], marks, maxMarks }
 ```
 
-The handwriting recogniser is the project's own fine-tuned model (`htr/`). It runs as a small FastAPI service because training and inference need PyTorch/Transformers; the application itself stays MERN. Only the worker talks to it (localhost or a private network, optional shared token `HTR_SERVICE_TOKEN`).
+Two interchangeable search drivers sit behind one `VectorStore` interface. `VECTOR_STORE` selects the driver:
 
-| Workspace | Role |
-|---|---|
-| `shared/` | zod schemas + types for every request/response. API validates with them; the client is typed by them. Contracts change here first. |
-| `server/` | Express API (`src/index.ts`), worker (`src/worker.ts`), pipeline, storage, tests. |
-| `client/` | React app: dashboard, rubric builder, upload/progress, review workspace, results, insights. |
+- **`exact`** (default): exact cosine similarity over one question's vectors. A class has tens to hundreds of answers per question, so this is exact and fast, and it works on any MongoDB, including the embedded development database.
+- **`atlas`**: MongoDB **Atlas Vector Search** (`$vectorSearch`, approximate HNSW) on the same collection, for large deployments. Create this search index (name `answer_memory_vector`) on `answermemories`:
 
-## Server layout
+```json
+{
+  "fields": [
+    { "type": "vector", "path": "embedding", "numDimensions": 384, "similarity": "cosine" },
+    { "type": "filter", "path": "owner" },
+    { "type": "filter", "path": "questionId" },
+    { "type": "filter", "path": "kind" },
+    { "type": "filter", "path": "model" },
+    { "type": "filter", "path": "submission" }
+  ]
+}
+```
+
+Vectors are stored together with the embedding model's name. Changing the model therefore never mixes incompatible vectors. If the embedding model cannot load, grading continues without the memory, and the trace says so (`skipped`).
+
+**Settings:** `GRADING_MEMORY` (on), `EMBEDDING_MODEL`, `VECTOR_STORE`, `ATLAS_VECTOR_INDEX`, `MEMORY_TOP_K` (3).
+
+## 4. Student records
+
+The student records feature has no separate student table to keep in sync. A record is built from the papers themselves:
+
+- **Identity.** A paper belongs to a student by student ID or, when there is no ID, by normalised name.
+- **Marks.** Final marks count only when the teacher has decided every question on a paper. AI suggestions appear separately and are marked provisional.
+- **Teacher's notes.** The only stored student data is the teacher's own record keeping (class and notes) in `StudentProfile`, unique per teacher and student key.
+
+What the student page shows:
+
+- the papers;
+- the final score trend against the class average;
+- rank within each assessment;
+- MCQ versus written performance;
+- the questions where marks were lost.
+
+API: `GET /api/students`, `GET /api/students/:key`, `PUT /api/students/:key` (class and notes, audited).
+
+## 5. Server layout
 
 | Path | Responsibility |
 |---|---|
-| `src/config.ts` | Validated environment configuration. Fails fast on bad config. |
-| `src/models.ts` | Mongoose models: User, Assessment (questions → criteria), Submission, Evaluation, Job, AuditEvent, WorkerHeartbeat, and the handwriting dataset: HtrWriter (consent), HtrDocument, HtrLine (transcription, status, flags, history). |
-| `src/services/htrDataset.ts` | Annotation workspace import, line verification, consent, immutable training releases. |
-| `src/http/` | Auth/session, CSRF guard, error handling, routes. Every query is scoped to the signed-in teacher. |
-| `src/services/` | Upload validation, serialisation to shared DTOs, decisions + audit, results/CSV/insights/review queue. |
-| `src/storage.ts` | `FileStorage` interface; `local` (private folder) and `gridfs` drivers. |
-| `src/ai/` | `AiProvider` interface, Gemini implementation, mock implementation. |
-| `src/pipeline/` | `htr.ts` (stage 1 with our HTR model + question association), `extract.ts` (stage 1 vision-LLM baseline), `grade.ts` (stage 2), `routing.ts` (review routing), `text.ts` (deterministic text checks), `process.ts` (orchestration). |
-| `src/jobs/queue.ts` | MongoDB-backed persistent job queue and worker loop. |
+| `src/pipeline/process.ts` | **The pipeline orchestrator**: runs stages 1–5 and records the trace |
+| `src/pipeline/htr.ts` | Stages 2–3: calls the HTR service (with MCQ hints) and associates lines with questions |
+| `src/pipeline/extract.ts` | Stage 2 fallback: the Gemini Vision reader |
+| `src/pipeline/mcq.ts` | Stage 4a: reads the chosen option and compares it with the answer key |
+| `src/memory/` | Stages 4b and 6: embedder, vector store drivers, grading memory read and write |
+| `src/pipeline/grade.ts` | Stage 4c: the rubric prompt, schema-validated output and quote verification |
+| `src/pipeline/routing.ts` | Stage 5: a pure function from measured signals to a review level and reasons |
+| `src/services/domain.ts` | Stage 6: `applyDecision` (the only writer of final marks), audit, memory write-back |
+| `src/services/students.ts` | Student records |
+| `src/jobs/queue.ts` | MongoDB-backed job queue and worker loop |
+| `src/ai/` | `AiProvider` interface, Gemini implementation, mock implementation (tests only) |
+| `src/http/` | Routes, auth, CSRF guard, errors. Every query is scoped to the signed-in teacher |
 
-## Processing pipeline
+## 6. Handwriting service (stage 2) in brief
 
-Document understanding and grading are **separate stages with separately stored outputs**, so an error can be attributed to the stage that caused it.
+The service (`htr/gradewise_htr/service.py`) does five things:
 
-1. **Upload** — type checked by file content (magic bytes), size and page limits, PDF opened to count pages, SHA-256 duplicate check. Original stored privately; a job is queued. The HTTP request returns immediately.
-2. **Stage 1: reading the handwriting.** Default engine `htr` (`htr.ts`): the scan goes to htr-service, which renders pages, deskews, segments text lines and recognises each line with our fine-tuned TrOCR model, returning line boxes (0–1000 page coordinates) and a per-line confidence. The server then assigns lines to questions **by written markers only** ("Q2", "Ans 3"; a bare "3)" only for the next unstarted question and marked *inferred*); text before any marker stays unassigned instead of being guessed. Identity is never read from the paper by a model on this path. Per-line confidence drives legibility and the `LOW_RECOGNITION_CONFIDENCE` review reason; it is labelled *uncalibrated* until `calibrate.py` has been run on held-out verified lines.
-   The HTR stage runs as explicit, separately recorded steps:
-   1. **Segment and recognise (htr-service):** deskew, remove notebook rules and margin lines, find text lines (detector seeds + two-pass ink assignment, so missed words and margin labels join their row), then read each line with the **small→base cascade**: TrOCR-small reads every line, TrOCR-base re-reads lines whose calibrated confidence is below `HTR_CASCADE_THRESHOLD` (0.8), and the more confident reading is kept. Each line carries its box, calibrated confidence and the model that produced it; each page carries its **ink coverage** (share of the writing that ended up in a read line).
-   1b. **Flag unread writing:** a page with ink coverage below `HTR_MIN_INK_COVERAGE` (0.85, provisional) gets a page-quality issue, so writing that was seen but not read is never silently dropped.
-   2. **Drop page furniture:** notebook headers such as "Date", "Page" and "classmate", and lone page numbers at the page edge.
-   3. **Associate lines with questions** by written markers.
-   4. **Build the grader's transcript:** a line whose calibrated confidence is below `HTR_ILLEGIBLE_BELOW` (default 0.15, provisional) becomes `[illegible]`, so no mark can rest on an invented reading. The raw reading of every line is kept for the teacher.
-   5. **Record per-stage stats** on the extraction: lines, furniture, unassigned, illegible, low-confidence, answers found, recognition seconds.
-   *Baseline engine `gemini-vision`* (`extract.ts`, labelled as such in the extraction record): the model transcribes each question's answer verbatim with page numbers, a bounding region, legibility and how the answer was matched to its question. It is told never to correct or complete the student's text and to write `[illegible]` for unreadable words. It sees the questions but **not** the answer key. A **second independent read** produces a second transcription; word-level agreement between the two is stored per answer.
-3. **Stage 2: grading** (`grade.ts`) — text only. The model judges each rubric criterion and must quote the student's words as evidence. The server then:
-   - rejects output that does not cover every criterion (no silent patching);
-   - clamps marks to each criterion's range and half-mark steps, flagging any correction;
-   - **verifies every quote against the transcription** (`text.ts`); unverifiable quotes are marked as such;
-   - repeats grading (`GRADING_RUNS`, default 2) and records the spread between runs.
-   Blank answers get a deterministic 0 suggestion and unreadable answers get no suggestion — neither calls the model.
-4. **Review routing** (`routing.ts`) — a pure function turns the measured signals into a level (`required` / `recommended` / `routine`) plus human-readable, stage-labelled reasons. Thresholds are named constants and are provisional (not yet calibrated).
-5. **Teacher decision** — approve, edit (optionally per criterion) or reject-and-replace. `decision.finalMarks` is written only by `applyDecision` / bulk approval, both of which require a signed-in teacher and write an audit event. A paper becomes `finalized` only when every question has a decision.
+1. Renders the pages and deskews them.
+2. Removes notebook rules.
+3. Segments the text lines.
+4. Reads each line with TrOCR.
+5. Returns each line's box and confidence.
 
-## Job queue
+It uses the fine-tuned models in `htr/models/current` (small→base cascade) when they are present. Otherwise it uses the pretrained `microsoft/trocr-small-handwritten`, which runs on CPU (about 1 minute per 4-page paper on a laptop).
 
-Jobs live in MongoDB (`Job` collection): no Redis needed at this scale.
-- Atomic claim with `findOneAndUpdate`; a 5-minute lease renewed while working. If a worker dies, the lease expires and another worker reclaims the job.
-- A partial unique index allows one live job per submission, so double submits cannot duplicate work.
-- Transient AI failures (429 / 5xx / timeout) re-queue with exponential backoff up to `JOB_MAX_ATTEMPTS`; permanent failures (bad key, missing file) fail immediately with a readable message; the teacher can retry.
-- Processing is idempotent: a stored extraction is reused on retry; evaluations are upserted per (submission, question); evaluations with a teacher decision are never overwritten.
-- Workers publish a heartbeat; the UI warns when no worker is online.
+The server sends two hints so the service can apply constrained decoding to MCQ lines:
 
-## AI provider abstraction
+- `choices`: the valid options, e.g. `A,B,C,D`;
+- `mcq_numbers`: which question numbers are MCQs.
 
-`AiProvider.generateStructured({ task, system, parts, schema })` returns data validated against a zod schema. Prompts and output schemas belong to the pipeline, not the provider, so adding a vendor is one class. The Gemini provider adds a per-minute rate limiter, an ordered model fallback chain with cooldown for overloaded models, error classification, and JSON-schema structured output. The mock provider never reads the paper; its output is flagged `isMock`, labelled in the UI and always routed to required review.
+Lines below the illegibility threshold become `[illegible]`, so no mark can rest on an invented reading. Details: [htr/README.md](../htr/README.md), [research/htr-experiments.md](research/htr-experiments.md).
 
-## Security boundaries
+## 7. Job queue
 
-- Passwords hashed with bcrypt; session is a JWT in an httpOnly, SameSite=Lax cookie (Secure in production); auth endpoints rate-limited.
-- CSRF: state-changing requests must carry a custom header that cross-site forms cannot send.
-- Authorization: every resource lookup includes `owner`; other teachers' ids return 404.
-- Uploaded papers are never publicly addressable; files stream only through an authenticated, owner-checked route. Storage keys are server-generated and path-checked.
-- AI keys live only in server environment variables. Logs redact cookies and credentials and never contain document contents.
-- Student text is treated as data: both prompts instruct the model to ignore instructions written on the paper; CSV export neutralises formula injection.
-- Helmet security headers with a restrictive Content-Security-Policy.
+Jobs live in MongoDB (`Job` collection), so no Redis is needed at this scale.
 
-## Deployment shape (not yet deployed)
+- **Claiming.** A worker claims a job atomically (`findOneAndUpdate`) and holds a 5-minute lease, which it renews while working. If the worker dies, the lease expires and another worker reclaims the job.
+- **No duplicates.** A partial unique index allows only one live job per paper.
+- **Failures.** Transient AI failures (429 / 5xx / timeout) are retried with exponential backoff. Permanent failures fail at once with a readable message.
+- **Safe re-runs.** Processing is idempotent:
+  - a stored reading is reused on retry;
+  - evaluations are upserted per (paper, question);
+  - an evaluation that has a teacher decision is never overwritten.
 
-One web service runs the API and serves the built client from the same origin; one worker service runs `start:worker` (or `EMBEDDED_WORKER=true` on hosts without background workers); MongoDB Atlas for data; `STORAGE_DRIVER=gridfs` where the disk is ephemeral.
+## 8. Security boundaries
+
+- **Accounts.** Passwords are hashed with bcrypt. The session is a JWT in an httpOnly, SameSite=Lax cookie. Auth endpoints are rate-limited. State-changing requests need a CSRF header.
+- **Access.** Every lookup includes `owner`, so other teachers' ids return 404. Uploaded papers stream only through an authenticated, owner-checked route.
+- **Secrets.** AI keys live only in server environment variables. Logs never contain document contents.
+- **Student text is data.** Prompts tell the model to ignore instructions written on the paper, and CSV export neutralises formula injection.
+
+## 9. Deployment shape
+
+One web service runs the API and serves the built client. One worker service runs `start:worker`, or set `EMBEDDED_WORKER=true` on hosts without background workers. The HTR service runs as its own container. Data goes in MongoDB Atlas, which also provides Atlas Vector Search if `VECTOR_STORE=atlas`. Files go in `STORAGE_DRIVER=gridfs` where the disk is ephemeral. See [deployment.md](deployment.md).

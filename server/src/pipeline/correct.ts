@@ -5,6 +5,7 @@ import { config } from '../config';
 import type { SessionUser } from '../http/errors';
 import { logger } from '../logger';
 import type { AssessmentDoc, EvaluationDoc, IQuestion, SubmissionDoc } from '../models';
+import { memoryContexts } from '../memory';
 import { GRADING_PROMPT_VERSION, gradeAnswers } from './grade';
 import { routeReview } from './routing';
 
@@ -62,7 +63,11 @@ export async function correctAnswerText(args: {
   submission.markModified('extraction');
   await submission.save();
 
-  const options = { runs: config.grading.runs, questionsPerCall: 1, answerLanguage: assessment.answerLanguage ?? 'en' };
+  const memory =
+    after.found && question.type !== 'mcq'
+      ? await memoryContexts({ owner: submission.owner, assessment: assessment._id, submission: submission._id }, [{ question, text: after.text }])
+      : null;
+  const options = { runs: config.grading.runs, questionsPerCall: 1, answerLanguage: assessment.answerLanguage ?? 'en', memory };
   try {
     const graded = await gradeAnswers(provider, [{ question, answer: after }], extraction.pageQuality, options);
     const result = graded.get(String(question._id));

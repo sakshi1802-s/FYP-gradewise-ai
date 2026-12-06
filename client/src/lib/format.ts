@@ -111,6 +111,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'evaluation.answer_corrected': 'Answer text corrected',
   'evaluation.bulk_approved': 'Routine suggestions approved in bulk',
   'results.exported': 'Results exported',
+  'student.updated': 'Student record updated',
 };
 
 export function studentLabel(name: string, id: string): string {

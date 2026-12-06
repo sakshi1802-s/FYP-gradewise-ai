@@ -3,6 +3,7 @@ import type {
   AnswerLanguage,
   CriterionResult,
   ExtractedAnswer,
+  MemoryContext,
   PageQuality,
   ReviewLevel,
   ReviewReason,
@@ -37,6 +38,8 @@ export const ROUTING_THRESHOLDS = {
   lowConfidenceLinesRequired: 3,
   /** HTR: this share of an answer's lines with low confidence → required review. */
   lowConfidenceShareRequired: 0.25,
+  /** Grading memory: suggestion and close teacher-marked neighbours differ by at least this share of the marks → recommended. */
+  memoryDisagreeShare: 0.5,
 } as const;
 
 export interface RoutingInput {
@@ -55,6 +58,12 @@ export interface RoutingInput {
   selfReportedConfidence: 'high' | 'medium' | 'low' | null;
   /** The assessment's answer language ('en' when absent). */
   answerLanguage?: AnswerLanguage;
+  /** The suggested total (null when there is no suggestion). */
+  suggestedMarks?: number | null;
+  /** Stage 4 grading-memory retrieval for this answer. */
+  memory?: MemoryContext | null;
+  /** MCQ: set to the text read when no single option could be read from it. */
+  mcqUnclear?: string | null;
 }
 
 export interface RoutingResult {
@@ -74,6 +83,8 @@ const STAGE: Record<ReviewReasonCode, ReviewReason['stage']> = {
   PAGE_QUALITY_POOR: 'extraction',
   WRITING_NOT_READ: 'extraction',
   SCRIPT_NOT_SUPPORTED: 'extraction',
+  MCQ_ANSWER_UNCLEAR: 'extraction',
+  DIFFERS_FROM_SIMILAR_MARKED: 'grading',
   EVIDENCE_NOT_IN_ANSWER: 'grading',
   EVIDENCE_MISSING: 'grading',
   GRADING_RUNS_DISAGREE: 'grading',
@@ -103,6 +114,9 @@ export function routeReview(input: RoutingInput): RoutingResult {
   } else if (!answer.found) {
     add('ANSWER_NOT_FOUND', 'required', 'No answer to this question was located on the paper. It may have been missed by the reader rather than left blank: check the scan before deciding.');
   } else {
+    if (input.mcqUnclear != null) {
+      add('MCQ_ANSWER_UNCLEAR', 'required', `No single option could be read from this answer (read: "${input.mcqUnclear}"). Check the scan and enter the marks.`);
+    }
     if (input.answerLanguage === 'mixed' && answer.recognition?.engine === 'htr') {
       add(
         'SCRIPT_NOT_SUPPORTED',
@@ -189,7 +203,7 @@ export function routeReview(input: RoutingInput): RoutingResult {
   let evidenceVerified = 0;
   // Answers that were not located or could not be read are never sent to the AI; their own
   // extraction reason already requires review, so they are not reported as invalid AI output.
-  const aiWasCalled = answer.found && answer.legibility !== 'illegible';
+  const aiWasCalled = answer.found && answer.legibility !== 'illegible' && input.mcqUnclear == null;
   if (input.aiStatus === 'failed') {
     if (aiWasCalled) add('AI_OUTPUT_INVALID', 'required', input.aiError ?? 'The AI could not produce a valid evaluation for this answer. Grade it manually.');
   } else {
@@ -243,6 +257,15 @@ export function routeReview(input: RoutingInput): RoutingResult {
           : 'Repeated grading gave the same total but split the marks differently across criteria.',
       );
     }
+    const estimate = input.memory?.estimate ?? null;
+    if (estimate !== null && input.suggestedMarks != null && Math.abs(estimate - input.suggestedMarks) >= Math.max(0.5, maxMarks * T.memoryDisagreeShare)) {
+      const close = input.memory!.neighbours.filter((n) => n.similarity >= 0.8).length;
+      add(
+        'DIFFERS_FROM_SIMILAR_MARKED',
+        'recommended',
+        `You gave about ${estimate} of ${maxMarks} to ${close} very similar answer${close === 1 ? '' : 's'}, but the AI suggests ${input.suggestedMarks}. Check that both are marked the same way.`,
+      );
+    }
     if (input.selfReportedConfidence === 'low') {
       add('LOW_SELF_REPORTED_CONFIDENCE', 'recommended', 'The AI reported low confidence in this evaluation.');
     }
@@ -282,6 +305,8 @@ export function routeReview(input: RoutingInput): RoutingResult {
       gradingRuns: runMarks.length,
       gradingSpread: spread,
       marksAdjusted: input.marksAdjusted,
+      referenceSimilarity: input.memory?.referenceSimilarity ?? null,
+      memoryEstimate: input.memory?.estimate ?? null,
       riskScore,
     },
   };

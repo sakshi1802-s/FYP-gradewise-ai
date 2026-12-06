@@ -28,6 +28,8 @@ const rubric = (): AssessmentInput => ({
   answerLanguage: 'en',
   questions: [
     {
+      type: 'written',
+      correctOption: '',
       label: '1',
       text: 'What is photosynthesis?',
       maxMarks: 3,
@@ -39,6 +41,8 @@ const rubric = (): AssessmentInput => ({
       ],
     },
     {
+      type: 'written',
+      correctOption: '',
       label: '2',
       text: 'Name the powerhouse of the cell.',
       maxMarks: 1,

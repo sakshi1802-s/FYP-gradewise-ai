@@ -156,3 +156,38 @@ describe('draftFromImport', () => {
     expect(validateDraft(draft).input?.questions[0]).toMatchObject({ label: '1', maxMarks: 2 });
   });
 });
+
+describe('multiple-choice questions', () => {
+  it('needs only the correct option: one full-marks criterion and a default answer key are generated', () => {
+    const d = validDraft();
+    const q = d.questions[0]!;
+    q.type = 'mcq';
+    q.correctOption = ' b ';
+    q.modelAnswer = '';
+    q.maxMarks = '1';
+    q.criteria = [{ key: 'x', description: '', marks: '' }];
+    const { input, errors } = validateDraft(d);
+    expect(errors).toEqual({});
+    expect(input?.questions[0]).toMatchObject({
+      type: 'mcq',
+      correctOption: 'b',
+      modelAnswer: 'Correct option: b',
+      criteria: [{ description: 'Chose the correct option', marks: 1 }],
+    });
+  });
+
+  it('asks for the correct option', () => {
+    const d = validDraft();
+    d.questions[0]!.type = 'mcq';
+    d.questions[0]!.correctOption = '';
+    expect(validateDraft(d).errors['questions.0.correctOption']).toMatch(/correct option/i);
+  });
+
+  it('keeps the written rubric when switched back to a written answer', () => {
+    const d = validDraft();
+    d.questions[0]!.type = 'mcq';
+    d.questions[0]!.correctOption = 'C';
+    d.questions[0]!.type = 'written';
+    expect(validateDraft(d).input?.questions[0]).toMatchObject({ type: 'written', correctOption: '', criteria: [{ marks: 2 }, { marks: 1 }] });
+  });
+});

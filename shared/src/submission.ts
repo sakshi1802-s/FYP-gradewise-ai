@@ -186,6 +186,34 @@ export const SubmissionProgressSchema = z.object({
 });
 export type SubmissionProgress = z.infer<typeof SubmissionProgressSchema>;
 
+/**
+ * The six pipeline stages, in order. Every processed paper records which tool acted at each
+ * stage, how long it took and what came out, so a result can be traced to the stage that made it.
+ */
+export const PipelineStageSchema = z.enum(['ingest', 'read', 'locate', 'grade', 'verify', 'review']);
+export type PipelineStage = z.infer<typeof PipelineStageSchema>;
+
+export const PIPELINE_STAGE_LABELS: Record<PipelineStage, string> = {
+  ingest: '1. Ingest',
+  read: '2. Read handwriting',
+  locate: '3. Locate answers',
+  grade: '4. Grade',
+  verify: '5. Verify & route',
+  review: '6. Teacher review',
+};
+
+export const PipelineStepSchema = z.object({
+  stage: PipelineStageSchema,
+  /** The component that did the work, e.g. "GradeWise HTR (TrOCR)" or "Answer-key match". */
+  tool: z.string(),
+  status: z.enum(['ok', 'fallback', 'skipped', 'failed']),
+  ms: z.number().nullable(),
+  /** One-line, human-readable outcome. */
+  detail: z.string(),
+  at: zIsoDate,
+});
+export type PipelineStep = z.infer<typeof PipelineStepSchema>;
+
 export const SubmissionSchema = z.object({
   id: zObjectId,
   assessmentId: zObjectId,
@@ -212,6 +240,8 @@ export const SubmissionSchema = z.object({
   createdAt: zIsoDate,
   updatedAt: zIsoDate,
   processedAt: zIsoDate.nullable(),
+  /** Stage-by-stage trace of the last processing run (empty before processing). */
+  pipeline: z.array(PipelineStepSchema),
 });
 export type Submission = z.infer<typeof SubmissionSchema>;
 

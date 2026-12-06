@@ -3,6 +3,7 @@ import { type Request, Router } from 'express';
 import { enqueueSubmission } from '../../jobs/queue';
 import { correctAnswerText } from '../../pipeline/correct';
 import { Assessment, type AssessmentDoc, AuditEvent, Evaluation, type EvaluationDoc, Submission, type SubmissionDoc } from '../../models';
+import { forgetDecision } from '../../memory';
 import { applyDecision, audit, deleteSubmissionCascade, refreshSubmissionStatus, studentLabelOf } from '../../services/domain';
 import { buildReviewQueue } from '../../services/reports';
 import { emptyStats, statsForAssessments, submissionDTOs, toAssessmentSummary, toAuditDTO, toEvaluationDTO } from '../../services/serialize';
@@ -179,6 +180,7 @@ evaluationsRouter.post('/:id/reopen', async (req, res) => {
   const before = { status: evaluation.decision.status, finalMarks: evaluation.decision.finalMarks };
   evaluation.decision = { status: 'pending', finalMarks: null, criteriaMarks: [], comment: '', decidedBy: null, decidedByName: null, decidedAt: null };
   await evaluation.save();
+  await forgetDecision(evaluation._id); // no longer the teacher's marking: remove it from the grading memory
   await audit({
     action: 'evaluation.reopened',
     actor: user,

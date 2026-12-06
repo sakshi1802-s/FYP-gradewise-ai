@@ -2,6 +2,7 @@ import { clsx } from 'clsx';
 import { Check, CircleAlert, Sparkles } from 'lucide-react';
 import type { Evaluation, Question } from '@gradewise/shared';
 import { MockBadge, VerdictBadge } from '@/components/domain/badges';
+import { MemoryPanel } from '@/components/review/MemoryPanel';
 import { formatMarks } from '@/lib/format';
 
 export function SuggestionPanel({
@@ -23,7 +24,7 @@ export function SuggestionPanel({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-sunken/60 px-3 py-2.5">
         <h3 className="flex items-center gap-1.5 text-sm font-semibold text-fg">
           <Sparkles className="size-4 text-accent" aria-hidden />
-          AI suggestion
+          {ai.provider === 'rules' ? 'Answer-key match' : 'AI suggestion'}
           <span className="font-normal text-fg-subtle">(not final)</span>
         </h3>
         <div className="flex items-center gap-2">
@@ -113,6 +114,8 @@ export function SuggestionPanel({
           )}
         </>
       )}
+
+      <MemoryPanel memory={ai.memory} maxMarks={ev.maxMarks} />
 
       <div className="border-t border-line bg-sunken/40 px-3 py-2 text-xs text-fg-subtle">
         {ai.selfReportedConfidence && (

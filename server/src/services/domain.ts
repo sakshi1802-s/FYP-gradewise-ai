@@ -1,6 +1,7 @@
 import { type AuditAction, type DecisionInput, sumMarks } from '@gradewise/shared';
 import type { Types } from 'mongoose';
 import { badRequest, conflict, type SessionUser } from '../http/errors';
+import { forgetAssessment, forgetSubmission, rememberDecision } from '../memory';
 import { Assessment, AuditEvent, Evaluation, type EvaluationDoc, type IQuestion, Job, Submission, type SubmissionDoc } from '../models';
 import { getStorage } from '../storage';
 
@@ -112,6 +113,9 @@ export async function applyDecision(evaluation: EvaluationDoc, question: IQuesti
     after: { status, finalMarks, suggestedMarks: suggested, comment: input.comment ?? '' },
   });
   await refreshSubmissionStatus(evaluation.submission);
+  // Stage 6 → grading memory: the teacher's decision becomes an example for grading similar answers.
+  // In the background: the decision is already saved and must not wait for (or fail on) the embedding.
+  void rememberDecision(evaluation, question);
   return evaluation;
 }
 
@@ -123,6 +127,7 @@ export async function deleteSubmissionCascade(submission: SubmissionDoc): Promis
   const storage = getStorage();
   await Promise.all(submission.files.map((f) => storage.delete(f.storageKey).catch(() => undefined)));
   await Promise.all([
+    forgetSubmission(submission._id),
     Evaluation.deleteMany({ submission: submission._id }),
     Job.deleteMany({ submission: submission._id }),
     Submission.deleteOne({ _id: submission._id }),
@@ -132,5 +137,6 @@ export async function deleteSubmissionCascade(submission: SubmissionDoc): Promis
 export async function deleteAssessmentCascade(assessmentId: Types.ObjectId): Promise<void> {
   const submissions = await Submission.find({ assessment: assessmentId });
   for (const s of submissions) await deleteSubmissionCascade(s);
+  await forgetAssessment(assessmentId);
   await Assessment.deleteOne({ _id: assessmentId });
 }

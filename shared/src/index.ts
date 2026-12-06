@@ -10,3 +10,4 @@ export * from './submission';
 export * from './evaluation';
 export * from './reports';
 export * from './htr';
+export * from './students';

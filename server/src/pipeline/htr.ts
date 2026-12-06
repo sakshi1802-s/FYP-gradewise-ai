@@ -114,13 +114,33 @@ export function htrTimeoutMs(pageCount: number): number {
   return Math.max(config.htr.timeoutMs, pageCount * 5 * 60_000);
 }
 
+/** Tells htr-service which question numbers are MCQs and which options exist (MCQ-constrained decoding). */
+export interface McqHints {
+  choices: string[];
+  numbers: string[];
+}
+
+export function mcqHints(questions: Pick<IQuestion, 'type' | 'label' | 'correctOption'>[]): McqHints | undefined {
+  const mcqs = questions.filter((q) => q.type === 'mcq');
+  const numbers = [...new Set(mcqs.map((q) => labelKey(q.label)).filter((k): k is string => k !== null && /^\d+$/.test(k)))];
+  if (!numbers.length) return undefined;
+  const letters = new Set(['A', 'B', 'C', 'D']);
+  for (const q of mcqs) if (/^[A-H]$/i.test(q.correctOption.trim())) letters.add(q.correctOption.trim().toUpperCase());
+  return { choices: [...letters].sort(), numbers };
+}
+
 export async function callHtrService(
   file: ExtractionFile,
   pageCount = 0,
   onProgress?: (p: { pagesRead: number; waiting: boolean }) => void,
+  hints?: McqHints,
 ): Promise<ServiceResult> {
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(file.data)], { type: file.mimeType }), file.name);
+  if (hints) {
+    form.append('choices', hints.choices.join(','));
+    form.append('mcq_numbers', hints.numbers.join(','));
+  }
   // Let the platform encode the multipart body, then send it ourselves.
   const encoded = new Response(form);
   const body = Buffer.from(await encoded.arrayBuffer());
@@ -373,6 +393,16 @@ export function numberHints(text: string): number[] {
   return [...out];
 }
 
+// "QB." for Q8, "QG." for Q9: the reader turned the digit of a question marker into a look-alike letter.
+const DIGIT_LOOKALIKES: Record<string, number[]> = { b: [8, 6], g: [9, 6], q: [9], s: [5], o: [0], i: [1], l: [1], z: [2], r: [8], t: [7] };
+const LETTER_MARKER = /^\s*q\s*\.?\s*([a-z])\s*[.:)\-]+\s*/i;
+
+/** The question numbers a "Q" marker with a misread digit may stand for ("QB." → 8 or 6); [] for anything else. */
+export function misreadMarker(text: string): number[] {
+  const m = LETTER_MARKER.exec(text);
+  return m ? (DIGIT_LOOKALIKES[m[1]!.toLowerCase()] ?? []) : [];
+}
+
 /** How an 'inferred' answer's start was found (see ExtractedAnswer.located). */
 export interface Located {
   method: 'question_copy' | 'question_heading' | 'question_number';
@@ -392,6 +422,16 @@ export interface Association {
  * - A bare number ("2)") starts an answer only when the paper has no explicit markers at all and it is a
  *   later question not yet started (inferred); otherwise it is answer text (e.g. a numbered list).
  * - A line that is only a number ("2") starts an answer only if it is exactly the next question (inferred).
+ * - A bare number backed by its own line starts its question in any order (explicit), because students
+ *   often answer out of order: for an MCQ, a line the reader decoded as "<n>. <option>" (or "<n>. B");
+ *   for a written question, a line that copies at least two words of that question ("26. Distinguish
+ *   between structured and semi-structured data"), or one word for a two-digit question number, which is
+ *   rarely a list item ("22. Comment on model M1"). A number the line does not back keeps the rules above.
+ * - An unpunctuated number followed by the question's wording ("25 list out any 2 applications of data
+ *   science") starts that written question (inferred, routed for review).
+ * - On a paper that numbers answers "Q1", "Q2"…, a marker whose digit was read as a look-alike letter
+ *   ("QB." for Q8) starts the next question expected with that number, or, out of order, a written question
+ *   whose wording the line shares (inferred, routed for review).
  * - With a single question and no marker, every line belongs to it (inferred).
  * When a question's number was not read (students' "Q1" read as "all", "Q9" as "89."), its answer can also
  * start where the student wrote the question's wording (findQuestionAnchors) or a partly read number:
@@ -403,7 +443,17 @@ export interface Association {
  * All of these are 'inferred' with `located` set, and routed for review. Questions too alike to tell
  * apart are never guessed.
  */
-export function associate(questions: (Pick<IQuestion, 'label'> & { text?: string })[], lines: PagedLine[]): Association {
+export interface AssociateOptions {
+  /** Out-of-order starts backed by the line itself (default true). False = the earlier, in-order-only rules (for ablation). */
+  outOfOrder?: boolean;
+}
+
+export function associate(
+  questions: (Pick<IQuestion, 'label'> & { text?: string; type?: IQuestion['type'] })[],
+  lines: PagedLine[],
+  options: AssociateOptions = {},
+): Association {
+  const outOfOrder = options.outOfOrder !== false;
   const T = ANCHOR_THRESHOLDS;
   const keys = questions.map((q) => labelKey(q.label));
   const answers: Association['answers'] = questions.map(() => ({ lines: [], texts: [], segments: [], labelMatch: 'missing' }));
@@ -456,6 +506,24 @@ export function associate(questions: (Pick<IQuestion, 'label'> & { text?: string
   });
   // Questions whose number the student wrote and the reader read: their start is known, never inferred.
   const marked = new Set(strongAt.filter((qi, i) => qi >= 0 && !overruled[i] && !doubtful[i]));
+  const isMcq = (qi: number) => questions[qi]?.type === 'mcq';
+  const optionShaped = (rest: string) => /^\s*\(?\s*[a-h]\s*\)?\s*[.)]?\s*$/i.test(rest) || /^\s*(?:true|false)/i.test(rest);
+  /** The bare number is backed by the line itself (see the rules above), so its order does not matter. */
+  const corroborated = (qi: number, i: number, m: MatchedLabel) =>
+    outOfOrder &&
+    m.strength === 'weak' &&
+    (isMcq(qi)
+      ? lines[i]!.flags.includes('mcq_constrained') || optionShaped(m.rest)
+      : // Two-digit numbers are rarely list items, so one word of the question is enough there.
+        !paperUsesStrongMarkers && wordsOf(qi, i) >= (keys[qi]!.length >= 2 ? 1 : 2));
+  /** Whether a written number starts its question here. */
+  const startsHere = (m: MatchedLabel, i: number) => {
+    const qi = indexOf(m.key);
+    if (m.strength === 'strong') return true;
+    if (started.has(qi)) return false;
+    if (corroborated(qi, i, m)) return true;
+    return !paperUsesStrongMarkers && (m.strength === 'weak' ? qi > current : qi === current + 1);
+  };
   let current = -1;
   const expected = () => {
     const out: number[] = [];
@@ -477,10 +545,12 @@ export function associate(questions: (Pick<IQuestion, 'label'> & { text?: string
     if (over && !started.has(over.question)) {
       begin(over.question, 'inferred', { method: methodOf(over), numberRead: m!.key });
       text = m!.rest;
-    } else if (m && indexOf(m.key) >= 0 && !doubtful[i] && (m.strength === 'strong' || (!paperUsesStrongMarkers && !started.has(indexOf(m.key)) && (m.strength === 'weak' ? indexOf(m.key) > current : indexOf(m.key) === current + 1)))) {
-      // weak "2)": a later question not yet started; number-only "2": exactly the next question. Stray digits
-      // (bullets, page numbers, misread marks) must not jump the answer to an unrelated question.
-      begin(indexOf(m.key), m.strength === 'strong' ? 'explicit' : 'inferred');
+    } else if (m && indexOf(m.key) >= 0 && !doubtful[i] && startsHere(m, i)) {
+      // weak "2)": a later question not yet started, or any question the line itself backs; number-only "2":
+      // exactly the next question. Stray digits (bullets, page numbers, misread marks) must not jump the
+      // answer to an unrelated question.
+      const qi = indexOf(m.key);
+      begin(qi, m.strength === 'strong' || corroborated(qi, i, m) ? 'explicit' : 'inferred');
       text = m.rest;
     } else {
       // Judged against the questions still to be found and the current one: an earlier, similar question
@@ -490,6 +560,8 @@ export function associate(questions: (Pick<IQuestion, 'label'> & { text?: string
       const trusted =
         a && !started.has(a.question) && !marked.has(a.question) && (a.strong ? a.weight >= bestStrong.get(a.question)! : next.includes(a.question) && !bestStrong.has(a.question));
       const q = next[0];
+      const lookalike = misreadMarker(line.text);
+      const misread = paperUsesStrongMarkers ? next.find((x) => !bestStrong.has(x) && lookalike.includes(Number(keys[x]))) : undefined;
       if (trusted) {
         begin(a.question, 'inferred', { method: methodOf(a), numberRead: null });
         // "1) Explain the role…": the number the student wrote agrees with the copied text.
@@ -497,6 +569,20 @@ export function associate(questions: (Pick<IQuestion, 'label'> & { text?: string
       } else if (q !== undefined && !bestStrong.has(q) && numberHints(line.text).includes(Number(keys[q])) && wordsOf(q, i) >= 1) {
         // A partly read number ("89." for Q9) where the next question is expected, with some of its wording.
         begin(q, 'inferred', { method: 'question_number', numberRead: null });
+      } else if (misread !== undefined) {
+        // "QB. It is a table…" where Q8 is the next question expected.
+        begin(misread, 'inferred', { method: 'question_number', numberRead: null });
+        text = line.text.replace(LETTER_MARKER, '');
+      } else {
+        // "25 list out any 2 major applications…": a number without punctuation, then the question's wording.
+        // Also "QB. Classification predicts…" for Q6, written out of order.
+        const hinted = [...numberHints(line.text), ...(paperUsesStrongMarkers ? lookalike : [])]
+          .map((n) => keys.indexOf(String(n)))
+          .find((qx) => qx >= 0 && !started.has(qx) && !marked.has(qx) && !isMcq(qx) && !bestStrong.has(qx) && wordsOf(qx, i) >= 2);
+        if (hinted !== undefined && outOfOrder) {
+          begin(hinted, 'inferred', { method: 'question_number', numberRead: null });
+          if (lookalike.includes(Number(keys[hinted]))) text = line.text.replace(LETTER_MARKER, '');
+        }
       }
     }
     if (current < 0) {
@@ -576,6 +662,7 @@ export function scriptNotSupportedExtraction(questions: Pick<IQuestion, '_id'>[]
 }
 
 /** Recognise every file with htr-service and build the stage-1 Extraction. */
+/** Stage 2 (read) + stage 3 (locate): send each file to htr-service, then turn its lines into answers. */
 export async function extractWithHtr(questions: IQuestion[], files: ExtractionFile[], pages: PageRef[], onProgress?: (p: HtrProgress) => void): Promise<Extraction> {
   const results = [];
   const t0 = Date.now();
@@ -583,10 +670,23 @@ export async function extractWithHtr(questions: IQuestion[], files: ExtractionFi
   for (const [i, file] of files.entries()) {
     const n = pages.filter((p) => p.fileIndex === i).length;
     const report = onProgress && ((p: { pagesRead: number; waiting: boolean }) => onProgress({ pagesRead: before + Math.min(p.pagesRead, n), pages: pages.length, waiting: p.waiting }));
-    results.push(await callHtrService(file, n, report));
+    results.push(await callHtrService(file, n, report, mcqHints(questions)));
     before += n;
   }
-  const recognitionSeconds = Math.round((Date.now() - t0) / 100) / 10;
+  return extractionFromHtrResults(questions, results, pages, Math.round((Date.now() - t0) / 100) / 10);
+}
+
+/**
+ * Stage 3 (locate) on the recogniser's output: drop page furniture, assign lines to questions by the
+ * question numbers the student wrote, and build the transcript the grader sees. Pure: no I/O.
+ */
+export function extractionFromHtrResults(
+  questions: IQuestion[],
+  results: ServiceResult[],
+  pages: PageRef[],
+  recognitionSeconds: number,
+  associateOptions: AssociateOptions = {},
+): Extraction {
   let totalLines = 0;
   let furnitureLines = 0;
   const model = results[0]?.model ?? 'unknown';
@@ -622,7 +722,7 @@ export async function extractWithHtr(questions: IQuestion[], files: ExtractionFi
     pageQuality.push({ page: ref.page, quality, issues, unreadWriting: missedInk ? Math.round((1 - coverage) * 1000) / 1000 : null });
   }
 
-  const assoc = associate(questions, ordered);
+  const assoc = associate(questions, ordered, associateOptions);
   const answers: ExtractedAnswer[] = questions.map((q, i) => {
     const a = assoc.answers[i]!;
     // The transcript the grader sees: a line the recogniser is very unsure about becomes "[illegible]",

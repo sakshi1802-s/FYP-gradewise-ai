@@ -9,6 +9,7 @@
     "db": "tsx scripts/dev-db.ts",
     "start": "tsx src/index.ts",
     "start:worker": "tsx src/worker.ts",
+    "memory:show": "tsx scripts/show-memory.ts",
     "htr:import": "tsx scripts/htr-import.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json"
@@ -16,6 +17,7 @@
   "dependencies": {
     "@google/genai": "^3.3.0",
     "@gradewise/shared": "*",
+    "@huggingface/transformers": "^4.3.2",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",

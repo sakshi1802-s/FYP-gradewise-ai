@@ -46,7 +46,11 @@ export const ReviewReasonCodeSchema = z.enum([
   'WRITING_NOT_READ',
   /** Answers are (or may be) in a script the handwriting model cannot read. */
   'SCRIPT_NOT_SUPPORTED',
+  /** MCQ: no single option letter could be read from the answer. */
+  'MCQ_ANSWER_UNCLEAR',
   // grading stage
+  /** Grading memory: answers the teacher already marked that are very similar got clearly different marks. */
+  'DIFFERS_FROM_SIMILAR_MARKED',
   'EVIDENCE_NOT_IN_ANSWER',
   'EVIDENCE_MISSING',
   'GRADING_RUNS_DISAGREE',
@@ -83,6 +87,10 @@ export const ReviewSignalsSchema = z.object({
   /** Largest difference in total suggested marks between grading runs. */
   gradingSpread: z.number().nullable(),
   marksAdjusted: z.boolean(),
+  /** Grading memory: cosine similarity (0–1) of the answer to the answer key. Absent on older evaluations. */
+  referenceSimilarity: z.number().nullable().optional(),
+  /** Grading memory: marks implied by very similar answers the teacher already marked (null when too few). */
+  memoryEstimate: z.number().nullable().optional(),
   /**
    * Provisional 0–1 risk ordering used to sort the queue. NOT a calibrated
    * probability and never displayed as a confidence percentage.
@@ -90,6 +98,37 @@ export const ReviewSignalsSchema = z.object({
   riskScore: z.number(),
 });
 export type ReviewSignals = z.infer<typeof ReviewSignalsSchema>;
+
+/** One answer from the grading memory (vector store) that the teacher has already marked. */
+export const MemoryNeighbourSchema = z.object({
+  evaluationId: z.string(),
+  /** Cosine similarity (0–1) between this answer and the one being graded. */
+  similarity: z.number(),
+  marks: z.number(),
+  maxMarks: z.number(),
+  text: z.string(),
+  studentLabel: z.string(),
+  /** The teacher's comment when they decided this answer, if any. */
+  note: z.string().optional(),
+});
+export type MemoryNeighbour = z.infer<typeof MemoryNeighbourSchema>;
+
+/**
+ * What the grading memory (vector database) contributed to one suggestion: the nearest
+ * teacher-marked answers to the same question, which were shown to the grader as examples,
+ * and the answer's similarity to the answer key. Retrieval only — the teacher still decides.
+ */
+export const MemoryContextSchema = z.object({
+  embeddingModel: z.string(),
+  store: z.string(),
+  referenceSimilarity: z.number().nullable(),
+  neighbours: z.array(MemoryNeighbourSchema),
+  /** Similarity-weighted marks of very close neighbours; null when there are too few. */
+  estimate: z.number().nullable(),
+  /** True when the neighbours were given to the AI grader as calibration examples. */
+  usedInPrompt: z.boolean(),
+});
+export type MemoryContext = z.infer<typeof MemoryContextSchema>;
 
 export const AiSuggestionSchema = z.object({
   status: z.enum(['ok', 'failed']),
@@ -113,6 +152,8 @@ export const AiSuggestionSchema = z.object({
     .array(z.object({ model: z.string(), modelVersion: z.string().nullable(), temperature: z.number(), ok: z.boolean() }))
     .optional(),
   error: z.string().nullable(),
+  /** Grading memory (vector search) context. Absent for MCQs, failed reads and older evaluations. */
+  memory: MemoryContextSchema.nullable().optional(),
   generatedAt: zIsoDate,
 });
 export type AiSuggestion = z.infer<typeof AiSuggestionSchema>;
@@ -257,6 +298,8 @@ export const REVIEW_REASON_LABELS: Record<ReviewReasonCode, string> = {
   PAGE_QUALITY_POOR: 'Poor scan quality',
   WRITING_NOT_READ: 'Some writing on the page was not read',
   SCRIPT_NOT_SUPPORTED: 'Language not readable by the handwriting model',
+  MCQ_ANSWER_UNCLEAR: 'Chosen option could not be read',
+  DIFFERS_FROM_SIMILAR_MARKED: 'Similar answers you marked got different marks',
   EVIDENCE_NOT_IN_ANSWER: 'Quoted evidence not found in answer',
   EVIDENCE_MISSING: 'Marks awarded without evidence',
   GRADING_RUNS_DISAGREE: 'Repeated grading gave different marks',

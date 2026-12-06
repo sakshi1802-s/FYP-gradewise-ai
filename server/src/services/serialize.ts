@@ -84,6 +84,8 @@ export function toAssessmentDTO(a: WithId<IAssessment>, stats: AssessmentStats):
     totalMarks: sumMarks(a.questions.map((q) => q.maxMarks)),
     questions: a.questions.map((q) => ({
       id: String(q._id),
+      type: q.type ?? 'written',
+      correctOption: q.correctOption ?? '',
       label: q.label,
       text: q.text,
       maxMarks: q.maxMarks,
@@ -173,6 +175,7 @@ export function toSubmissionDTO(s: WithId<ISubmission>, assessment: Pick<IAssess
     createdAt: s.createdAt.toISOString(),
     updatedAt: s.updatedAt.toISOString(),
     processedAt: iso(s.processedAt),
+    pipeline: s.pipeline ?? [],
   };
 }
 

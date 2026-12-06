@@ -1,5 +1,5 @@
 import { AssessmentInputSchema, sumMarks } from '@gradewise/shared';
-import type { AnswerLanguage, Assessment, AssessmentImport, AssessmentInput } from '@gradewise/shared';
+import type { AnswerLanguage, Assessment, AssessmentImport, AssessmentInput, QuestionType } from '@gradewise/shared';
 
 let keyCounter = 0;
 const newKey = (): string => `k${++keyCounter}`;
@@ -14,6 +14,10 @@ export interface CriterionDraft {
 export interface QuestionDraft {
   key: string;
   id?: string;
+  /** 'mcq' questions are graded by answer-key match: one criterion worth the full marks. */
+  type: QuestionType;
+  /** MCQ only: the correct option, e.g. "B". */
+  correctOption: string;
   label: string;
   text: string;
   maxMarks: string;
@@ -46,6 +50,8 @@ export function nextQuestionLabel(questions: Pick<QuestionDraft, 'label'>[]): st
 export function emptyQuestion(existing: Pick<QuestionDraft, 'label'>[] = []): QuestionDraft {
   return {
     key: newKey(),
+    type: 'written',
+    correctOption: '',
     label: nextQuestionLabel(existing),
     text: '',
     maxMarks: '',
@@ -68,6 +74,8 @@ export function draftFromAssessment(a: Assessment): AssessmentDraft {
     questions: a.questions.map((q) => ({
       key: newKey(),
       id: q.id,
+      type: q.type ?? 'written',
+      correctOption: q.correctOption ?? '',
       label: q.label,
       text: q.text,
       maxMarks: String(q.maxMarks),
@@ -100,6 +108,8 @@ export function draftFromImport(imp: AssessmentImport): { draft: AssessmentDraft
     notes[key] = { issues: q.issues, suggestedSplit: q.criteriaSource === 'suggested', questionPage: q.questionPage, answerPage: q.answerPage };
     return {
       key,
+      type: 'written',
+      correctOption: '',
       label: q.label,
       text: q.text,
       maxMarks: q.maxMarks === null ? '' : String(q.maxMarks),
@@ -123,6 +133,8 @@ export function needsAttention(note: ImportNote | undefined): boolean {
 export function duplicateQuestion(q: QuestionDraft, existing: Pick<QuestionDraft, 'label'>[]): QuestionDraft {
   return {
     key: newKey(),
+    type: q.type,
+    correctOption: q.correctOption,
     label: nextQuestionLabel(existing),
     text: q.text,
     maxMarks: q.maxMarks,
@@ -184,19 +196,30 @@ function toInputCandidate(d: AssessmentDraft): unknown {
     subject: d.subject,
     description: d.description,
     answerLanguage: d.answerLanguage,
-    questions: d.questions.map((q) => ({
-      ...(q.id ? { id: q.id } : {}),
-      label: q.label,
-      text: q.text,
-      maxMarks: parseMarks(q.maxMarks) ?? undefined,
-      modelAnswer: q.modelAnswer,
-      gradingNotes: q.gradingNotes,
-      criteria: q.criteria.map((c) => ({
-        ...(c.id ? { id: c.id } : {}),
-        description: c.description,
-        marks: parseMarks(c.marks) ?? undefined,
-      })),
-    })),
+    questions: d.questions.map((q) => {
+      const maxMarks = parseMarks(q.maxMarks) ?? undefined;
+      const base = { ...(q.id ? { id: q.id } : {}), type: q.type, label: q.label, text: q.text, maxMarks, gradingNotes: q.gradingNotes };
+      if (q.type === 'mcq') {
+        // One right answer earns the full marks; the answer key defaults to the correct option.
+        const option = q.correctOption.trim();
+        return {
+          ...base,
+          correctOption: option,
+          modelAnswer: q.modelAnswer.trim() || (option ? `Correct option: ${option}` : ''),
+          criteria: [{ ...(q.criteria[0]?.id ? { id: q.criteria[0].id } : {}), description: 'Chose the correct option', marks: maxMarks }],
+        };
+      }
+      return {
+        ...base,
+        correctOption: '',
+        modelAnswer: q.modelAnswer,
+        criteria: q.criteria.map((c) => ({
+          ...(c.id ? { id: c.id } : {}),
+          description: c.description,
+          marks: parseMarks(c.marks) ?? undefined,
+        })),
+      };
+    }),
   };
 }
 
@@ -220,7 +243,7 @@ export function validateDraft(d: AssessmentDraft): DraftValidation {
     if (parseMarks(q.maxMarks) === null) {
       errors[`questions.${qi}.maxMarks`] = q.maxMarks.trim() === '' ? 'Enter the maximum marks' : 'Enter a number';
     }
-    q.criteria.forEach((c, ci) => {
+    if (q.type !== 'mcq') q.criteria.forEach((c, ci) => {
       if (parseMarks(c.marks) === null) {
         errors[`questions.${qi}.criteria.${ci}.marks`] = c.marks.trim() === '' ? 'Enter marks' : 'Enter a number';
       }

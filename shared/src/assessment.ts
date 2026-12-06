@@ -10,9 +10,21 @@ export const CriterionInputSchema = z.object({
 });
 export type CriterionInput = z.infer<typeof CriterionInputSchema>;
 
+/**
+ * How a question is marked.
+ *  - written: rubric criteria judged by the AI grader (semantic, partial credit, quoted evidence).
+ *  - mcq:     the option the student chose is compared with `correctOption` by code — exact,
+ *             explainable and free; no language model is involved.
+ */
+export const QuestionTypeSchema = z.enum(['written', 'mcq']);
+export type QuestionType = z.infer<typeof QuestionTypeSchema>;
+
 export const QuestionInputSchema = z
   .object({
     id: zObjectId.optional(),
+    type: QuestionTypeSchema.optional().default('written'),
+    /** MCQ only: the correct option as students write it, e.g. "B". */
+    correctOption: z.string().trim().max(20).optional().default(''),
     /** The label students write on the paper, e.g. "1", "2a", "Q3". */
     label: z.string().trim().min(1, 'Add a question number').max(12),
     text: z.string().trim().min(3, 'Enter the question').max(4000),
@@ -26,6 +38,10 @@ export const QuestionInputSchema = z
   .refine((q) => sumMarks(q.criteria.map((c) => c.marks)) === q.maxMarks, {
     message: 'Criterion marks must add up to the maximum marks',
     path: ['criteria'],
+  })
+  .refine((q) => q.type !== 'mcq' || q.correctOption.length > 0, {
+    message: 'Enter the correct option for this multiple-choice question',
+    path: ['correctOption'],
   });
 export type QuestionInput = z.infer<typeof QuestionInputSchema>;
 
@@ -70,6 +86,8 @@ export type Criterion = z.infer<typeof CriterionSchema>;
 
 export const QuestionSchema = z.object({
   id: zObjectId,
+  type: QuestionTypeSchema,
+  correctOption: z.string(),
   label: z.string(),
   text: z.string(),
   maxMarks: z.number(),

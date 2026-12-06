@@ -27,6 +27,8 @@ const answer = (over: Partial<ExtractedAnswer> = {}): ExtractedAnswer => ({
 
 const question = (): IQuestion => ({
   _id: new Types.ObjectId(),
+  type: 'written',
+  correctOption: '',
   label: '1',
   text: 'What is photosynthesis?',
   maxMarks: 3,
@@ -108,6 +110,7 @@ describe('upload helpers', () => {
     expect(identityFromFileName('21CS045_asha_rao.pdf')).toEqual({ studentName: 'Asha Rao', studentId: '21CS045' });
     expect(identityFromFileName('scan_003.pdf')).toEqual({ studentName: '', studentId: '' });
     expect(identityFromFileName('Ravi Kumar.jpg')).toEqual({ studentName: 'Ravi Kumar', studentId: '' });
+    expect(identityFromFileName('Student_12.pdf')).toEqual({ studentName: 'Student 12', studentId: '' });
   });
   it('numbers pages across files', () => {
     expect(buildPageMap([{ pageCount: 2 }, { pageCount: 1 }])).toEqual([

@@ -1,6 +1,7 @@
 import type {
   AiSuggestion,
   AuditAction,
+  PipelineStep,
   DecisionStatus,
   Extraction,
   PageRef,
@@ -42,6 +43,9 @@ export interface ICriterion {
 }
 export interface IQuestion {
   _id: Types.ObjectId;
+  /** 'written' (AI rubric grading) or 'mcq' (option compared with correctOption by code). */
+  type: 'written' | 'mcq';
+  correctOption: string;
   label: string;
   text: string;
   maxMarks: number;
@@ -65,6 +69,8 @@ const criterionSchema = new Schema<ICriterion>({
   marks: { type: Number, required: true, min: 0 },
 });
 const questionSchema = new Schema<IQuestion>({
+  type: { type: String, enum: ['written', 'mcq'], default: 'written' },
+  correctOption: { type: String, default: '' },
   label: { type: String, required: true },
   text: { type: String, required: true },
   maxMarks: { type: Number, required: true, min: 0 },
@@ -115,6 +121,8 @@ export interface ISubmission {
   processingMs: number | null;
   /** While the handwriting recogniser reads this paper: pages read so far (cleared when reading ends). */
   progress: { pagesRead: number; pages: number; waiting: boolean; updatedAt: Date } | null;
+  /** Stage-by-stage trace of the last processing run: which tool acted, how long, what came out. */
+  pipeline: PipelineStep[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -155,6 +163,7 @@ const submissionSchema = new Schema<ISubmission>(
     processedAt: { type: Date, default: null },
     processingMs: { type: Number, default: null },
     progress: { type: Schema.Types.Mixed, default: null },
+    pipeline: { type: Schema.Types.Mixed, default: () => [] },
   },
   { timestamps: true, minimize: false },
 );
@@ -420,3 +429,78 @@ const htrLineSchema = new Schema<IHtrLine>(
 htrLineSchema.index({ docId: 1, page: 1, index: 1 });
 htrLineSchema.index({ writerId: 1, status: 1 });
 export const HtrLine = model<IHtrLine>('HtrLine', htrLineSchema, 'htr_lines');
+
+/* ------------------------------------------------------- Grading memory */
+
+/**
+ * The vector store behind the grading memory (stage 4). One document per embedded text:
+ *  - 'reference':      the teacher's answer key for a question;
+ *  - 'teacher_marked': a student's answer together with the marks the teacher finally gave it.
+ * Vectors from different embedding models are never compared (`model` is part of every search).
+ * In production the same collection is served by a MongoDB Atlas Vector Search index on `embedding`.
+ */
+export interface IAnswerMemory {
+  owner: Types.ObjectId;
+  assessment: Types.ObjectId;
+  questionId: Types.ObjectId;
+  kind: 'reference' | 'teacher_marked';
+  /** Source evaluation for 'teacher_marked' entries (one entry per evaluation). */
+  evaluation: Types.ObjectId | null;
+  submission: Types.ObjectId | null;
+  studentLabel: string;
+  text: string;
+  textHash: string;
+  model: string;
+  embedding: number[];
+  marks: number | null;
+  maxMarks: number;
+  /** The teacher's comment on the decision, shown to the grader with the example. */
+  note: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+const answerMemorySchema = new Schema<IAnswerMemory>(
+  {
+    owner: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    assessment: { type: Schema.Types.ObjectId, ref: 'Assessment', required: true },
+    questionId: { type: Schema.Types.ObjectId, required: true },
+    kind: { type: String, enum: ['reference', 'teacher_marked'], required: true },
+    evaluation: { type: Schema.Types.ObjectId, ref: 'Evaluation', default: null },
+    submission: { type: Schema.Types.ObjectId, ref: 'Submission', default: null },
+    studentLabel: { type: String, default: '' },
+    text: { type: String, required: true },
+    textHash: { type: String, required: true },
+    model: { type: String, required: true },
+    embedding: { type: [Number], required: true },
+    marks: { type: Number, default: null },
+    maxMarks: { type: Number, required: true },
+    note: { type: String, default: '' },
+  },
+  { timestamps: true },
+);
+answerMemorySchema.index({ owner: 1, questionId: 1, kind: 1, model: 1 });
+answerMemorySchema.index({ evaluation: 1 }, { unique: true, partialFilterExpression: { kind: 'teacher_marked' } });
+export const AnswerMemory = model<IAnswerMemory>('AnswerMemory', answerMemorySchema);
+
+/* ------------------------------------------------------ Student records */
+
+/** The teacher's own notes about a student (identity and marks come from the papers themselves). */
+export interface IStudentProfile {
+  owner: Types.ObjectId;
+  key: string;
+  className: string;
+  notes: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+const studentProfileSchema = new Schema<IStudentProfile>(
+  {
+    owner: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    key: { type: String, required: true },
+    className: { type: String, default: '' },
+    notes: { type: String, default: '' },
+  },
+  { timestamps: true },
+);
+studentProfileSchema.index({ owner: 1, key: 1 }, { unique: true });
+export const StudentProfile = model<IStudentProfile>('StudentProfile', studentProfileSchema);

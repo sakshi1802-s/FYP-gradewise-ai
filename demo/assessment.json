@@ -1,0 +1,171 @@
+{
+  "title": "Demo: Introduction to Machine Learning (Unit test 1)",
+  "subject": "Machine learning",
+  "description": "Demo paper with fictional students. 4 MCQs (1 mark) and 5 short answers (12 marks), 16 marks in total.",
+  "answerLanguage": "en",
+  "questions": [
+    {
+      "type": "mcq",
+      "correctOption": "B",
+      "label": "1",
+      "text": "Which of these is a supervised learning task?\nA. Grouping customers into clusters\nB. Predicting house prices from labelled past sales\nC. Reducing the number of features with PCA\nD. Finding items often bought together",
+      "maxMarks": 1,
+      "modelAnswer": "Correct option: B",
+      "gradingNotes": "",
+      "criteria": [
+        {
+          "description": "Chose the correct option",
+          "marks": 1
+        }
+      ]
+    },
+    {
+      "type": "mcq",
+      "correctOption": "A",
+      "label": "2",
+      "text": "A model that scores very well on training data but poorly on new data is:\nA. Overfitting\nB. Underfitting\nC. Well regularised\nD. Converged",
+      "maxMarks": 1,
+      "modelAnswer": "Correct option: A",
+      "gradingNotes": "",
+      "criteria": [
+        {
+          "description": "Chose the correct option",
+          "marks": 1
+        }
+      ]
+    },
+    {
+      "type": "mcq",
+      "correctOption": "B",
+      "label": "3",
+      "text": "Which metric is used to evaluate a classification model?\nA. Mean squared error\nB. Accuracy\nC. R-squared\nD. Mean absolute error",
+      "maxMarks": 1,
+      "modelAnswer": "Correct option: B",
+      "gradingNotes": "",
+      "criteria": [
+        {
+          "description": "Chose the correct option",
+          "marks": 1
+        }
+      ]
+    },
+    {
+      "type": "mcq",
+      "correctOption": "B",
+      "label": "4",
+      "text": "In k-means clustering, k is the:\nA. Number of features\nB. Number of clusters\nC. Learning rate\nD. Number of iterations",
+      "maxMarks": 1,
+      "modelAnswer": "Correct option: B",
+      "gradingNotes": "",
+      "criteria": [
+        {
+          "description": "Chose the correct option",
+          "marks": 1
+        }
+      ]
+    },
+    {
+      "type": "written",
+      "correctOption": "",
+      "label": "5",
+      "text": "Define machine learning.",
+      "maxMarks": 2,
+      "modelAnswer": "Machine learning is a branch of AI in which a computer learns patterns from data (experience) and improves its performance on a task without being explicitly programmed with rules.",
+      "gradingNotes": "Accept any equivalent wording. 'Learns from examples' counts as learning from data.",
+      "criteria": [
+        {
+          "description": "States that the system learns from data, examples or experience",
+          "marks": 1
+        },
+        {
+          "description": "States that it improves at a task / makes predictions without being explicitly programmed with rules",
+          "marks": 1
+        }
+      ]
+    },
+    {
+      "type": "written",
+      "correctOption": "",
+      "label": "6",
+      "text": "Explain the difference between classification and regression. Give one example of each.",
+      "maxMarks": 4,
+      "modelAnswer": "Classification predicts a discrete class or category (e.g. spam or not spam). Regression predicts a continuous numeric value (e.g. the price of a house).",
+      "gradingNotes": "An example only earns its mark if it is the right type (a category for classification, a number for regression).",
+      "criteria": [
+        {
+          "description": "Classification predicts discrete classes or categories",
+          "marks": 1
+        },
+        {
+          "description": "Regression predicts continuous numeric values",
+          "marks": 1
+        },
+        {
+          "description": "Gives a correct example of classification",
+          "marks": 1
+        },
+        {
+          "description": "Gives a correct example of regression",
+          "marks": 1
+        }
+      ]
+    },
+    {
+      "type": "written",
+      "correctOption": "",
+      "label": "7",
+      "text": "Why do we split a dataset into a training set and a test set?",
+      "maxMarks": 2,
+      "modelAnswer": "The model learns from the training set, while the test set is kept unseen and used to evaluate it, which shows how well the model generalises to new data and reveals overfitting.",
+      "gradingNotes": "Making the data smaller or training faster is not a reason and earns nothing.",
+      "criteria": [
+        {
+          "description": "The test set is unseen data used to evaluate the trained model",
+          "marks": 1
+        },
+        {
+          "description": "This measures generalisation to new data or detects overfitting",
+          "marks": 1
+        }
+      ]
+    },
+    {
+      "type": "written",
+      "correctOption": "",
+      "label": "8",
+      "text": "What is a confusion matrix?",
+      "maxMarks": 2,
+      "modelAnswer": "A table that compares a classifier's predicted classes with the actual classes, showing true positives, false positives, true negatives and false negatives; used to compute accuracy, precision and recall.",
+      "gradingNotes": "",
+      "criteria": [
+        {
+          "description": "A table comparing predicted classes with actual classes",
+          "marks": 1
+        },
+        {
+          "description": "Mentions TP/FP/TN/FN, or that it is used to compute metrics such as accuracy, precision or recall",
+          "marks": 1
+        }
+      ]
+    },
+    {
+      "type": "written",
+      "correctOption": "",
+      "label": "9",
+      "text": "Give two ways to reduce overfitting.",
+      "maxMarks": 2,
+      "modelAnswer": "Any two of: more training data, regularisation (L1/L2), dropout, early stopping, cross-validation, a simpler model or fewer features, pruning, data augmentation.",
+      "gradingNotes": "1 mark per valid method, at most 2. Training for longer is wrong (it increases overfitting).",
+      "criteria": [
+        {
+          "description": "First valid method",
+          "marks": 1
+        },
+        {
+          "description": "Second valid method",
+          "marks": 1
+        }
+      ]
+    }
+  ]
+}

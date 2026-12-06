@@ -2,11 +2,14 @@
 
 AI-powered, human-in-the-loop answer sheet evaluation assistant. Teachers create an assessment by uploading the question paper and the answer key, from which the AI drafts the questions, answers, marks and criterion-level rubric for the teacher to check. They then upload scanned handwritten answer sheets and review AI-suggested marks beside the original scan. **The AI only suggests; a mark is final only after the teacher approves, edits or replaces it.**
 
+**Pipeline:** ingest → read (our HTR model) → locate answers → grade (MCQs by answer-key match; written answers by Gemini with the rubric and the *grading memory*, a vector search over answers the teacher already marked) → verify & route to review → teacher decision. Teachers also get **student records**: each student's papers, final scores over time against the class average, and weak questions.
+
 Handwriting is read by **our own fine-tuned handwriting recognition models** (TrOCR-small and TrOCR-base fine-tuned on public line-level data, made robust to new writers by WiSE-FT weight interpolation, run as a confidence-based cascade: 11.9% CER on GNHK test, 8.1% on 283 unseen CVL writers) in a CPU inference service. A language model (Gemini) only grades the resulting *text* against the rubric. See [htr/README.md](htr/README.md) and [docs/research/htr-experiments.md](docs/research/htr-experiments.md).
 
 - Project instructions: [CLAUDE.md](CLAUDE.md)
 - Current status and next steps: [docs/STATUS.md](docs/STATUS.md)
-- Architecture: [docs/architecture.md](docs/architecture.md) · API contract: [docs/api.md](docs/api.md)
+- Architecture (six-stage pipeline, the tool at each stage, where the vector database is used): [docs/architecture.md](docs/architecture.md) · API contract: [docs/api.md](docs/api.md)
+- Evaluation on the public Mendeley exam dataset (50 teacher-marked papers): [docs/research/mendeley-evaluation.md](docs/research/mendeley-evaluation.md)
 - Research: [HTR model decision](docs/research/reports/Handwriting%20recognition%20model%20selection.md) · [dataset audit](docs/research/dataset-audit.md) · [HTR experiments](docs/research/htr-experiments.md) · [literature-notes.md](docs/research/literature-notes.md)
 
 ## Stack

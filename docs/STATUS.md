@@ -1,6 +1,51 @@
 # GradeWise AI — Status
 
-Last updated: 2026-12-05.
+Last updated: 2026-12-06.
+
+## Sprint 2026-12-06, part 2 (demo pack, grading from teacher notes, misread markers)
+
+- **Study guide:** [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md) covers what the system is, the stack, the six stages, the vector database, results, limitations and likely examiner questions.
+- **Existing tools reviewed:** [`research/existing-tools.md`](research/existing-tools.md) covers Gradescope, Pensieve Grader, IIT Bombay (Sil et al.), TrueGradeAI and commercial graders.
+- **Grader learns from the teacher's notes (prompt `grade-v3`):**
+  - the comment the teacher writes when deciding an answer is stored with it in the grading memory;
+  - it is shown to the grader beside that example for later similar answers, and to the teacher in the memory panel;
+  - the prompt also tells the grader that the transcription is machine-read, so it reads through obvious letter misreadings but never invents content.
+- **Answer location:** a "Q" marker whose digit was read as a look-alike letter ("QB." for Q8, "QG." for Q9) now starts the next expected question, or an out-of-order written question whose wording the line shares. It is inferred and routed for review. No change on the public dataset, whose students write bare numbers.
+- **MCQ reading:** the full stop read as an apostrophe or quote ("2'a", "4' D"), an option letter run into the number ("3nd") and "Q3. B" now get constrained decoding. A slash is not accepted (it is likely a written mark). On the public dataset this adds 49 MCQ lines and removes none.
+- **Demo pack:** [`../demo/`](../demo/README.md) holds the question paper, rubric, marking rules, four fictional answer sheets and the expected marks. It is loaded in the local app.
+
+## Sprint 2026-12-06 (architecture, grading memory, MCQs, student records, public dataset test)
+
+Asked for by the supervisor: a clearly defined pipeline, and where and how a vector database is used. Rewritten in [`architecture.md`](architecture.md).
+
+- **Six stages, one tool each, traced per paper:** ingest → read (HTR) → locate → grade → verify & route → teacher review. `Submission.pipeline[]` records the tool, status, time and outcome of each stage. The review screen shows it under "How this paper was processed", and the dashboard has a pipeline card.
+- **Grading memory (the vector database):**
+  - **Write (stage 6):** the teacher's decided written answers are embedded locally (`all-MiniLM-L6-v2`, 384-d, ONNX on CPU, no key) and stored in MongoDB (`AnswerMemory`).
+  - **Read (stage 4):** the 3 nearest marked answers to the same question are retrieved and given to the grader as examples.
+  - **Check (stage 5):** a suggestion that disagrees with very similar marked answers is flagged `DIFFERS_FROM_SIMILAR_MARKED`.
+  - **Drivers:** exact cosine search (default, any MongoDB) or Atlas Vector Search (index definition in the architecture doc).
+- **MCQs:**
+  - questions can be typed `mcq` with a correct option;
+  - the HTR service reads MCQ lines by **constrained decoding** over "n. A–D";
+  - they are graded by **answer-key match** (no LLM);
+  - an unclear option goes to the teacher (`MCQ_ANSWER_UNCLEAR`) and is never marked wrong.
+- **Answer location:** a written number backed by its own line (an MCQ line decoded as "n. option", or a line copying the question's wording) now starts its answer in any order. Students in the public dataset answer out of order and write MCQs after the written part.
+- **Student records:** `/students` and `/students/:key` show papers, final score trend against the class average, rank, MCQ versus written share, weakest questions, and the teacher's class and notes.
+- **No-AI mode works end to end:**
+  - teachers can type a rubric by hand (previously only the AI import could create one);
+  - MCQs are still graded;
+  - written answers go to manual marking;
+  - if the HTR service is down and a key is set, Gemini Vision reads the paper (labelled fallback).
+- **Pretrained reader:** this checkout has no fine-tuned weights (`htr/models/current` absent), so the service uses `microsoft/trocr-small-handwritten` on CPU.
+- **Public dataset test:** `server/scripts/eval-dataset.ts` (read / score / assessment); results in [`research/mendeley-evaluation.md`](research/mendeley-evaluation.md).
+- **Measured on all 50 papers (200 pages, pretrained reader, CPU, no Gemini key):**
+  - reading: 17.0 s per page;
+  - answers located with the new rule vs the old one: MCQ 60.4% vs 50.3%, written 45.5% vs 30.4%; blank questions given stray text 4.9% vs 3.2%;
+  - MCQ option read correctly 44.9% (old 36.9%), unclear and sent to the teacher 50.4%, read wrongly 4.8% (old 2.4%);
+  - routing: 38.7% of MCQ suggestions are routine and 2.9% of those carry a wrong mark, vs 19.4% of flagged ones; with the old rule every MCQ was flagged;
+  - grading memory, trained on students 1–15 and tested on 16–50: 3-nearest marked answers MAE 0.46 vs question-mean 0.50 (out of 2); the strict estimate applies to only 2.6% of answers;
+  - written-answer AI grading was not measured (no key).
+- **Tests:** server 103, client 59; typecheck clean.
 
 ## Sprint 2026-12-04/05 (literature-survey gaps, speed, multilingual, answer location)
 

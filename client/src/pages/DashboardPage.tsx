@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { PageSkeleton } from '@/components/ui/Skeleton';
 import { ActivityList } from '@/components/workspace/ActivityList';
 import { AssessmentCard } from '@/components/workspace/AssessmentCard';
+import { PipelineCard } from '@/components/workspace/PipelineCard';
 import { reviewLink } from '@/components/workspace/QueueList';
 import { ReviewLevelBadge } from '@/components/domain/badges';
 import { HtrModelCard } from '@/components/htr/HtrModelCard';
@@ -160,6 +161,9 @@ export function DashboardPage() {
             </CardBody>
           </Card>
         </section>
+      </div>
+      <div className="mt-6">
+        <PipelineCard />
       </div>
     </PageContainer>
   );

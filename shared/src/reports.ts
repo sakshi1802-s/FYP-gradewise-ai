@@ -144,6 +144,7 @@ export const AuditActionSchema = z.enum([
   'evaluation.answer_corrected',
   'evaluation.bulk_approved',
   'results.exported',
+  'student.updated',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 

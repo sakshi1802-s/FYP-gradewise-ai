@@ -1,6 +1,6 @@
 import type { ExtractedAnswer } from '@gradewise/shared';
 import { describe, expect, it } from 'vitest';
-import { associate, clearBest, contentTokens, findQuestionAnchors, isPageFurniture, labelKey, matchLabel, numberHints, type PagedLine } from '../src/pipeline/htr';
+import { associate, clearBest, contentTokens, findQuestionAnchors, isPageFurniture, labelKey, matchLabel, misreadMarker, numberHints, type PagedLine } from '../src/pipeline/htr';
 import { routeReview, type RoutingInput } from '../src/pipeline/routing';
 import { levenshtein } from '../src/services/htrDataset';
 
@@ -307,5 +307,82 @@ describe('levenshtein', () => {
     expect(levenshtein('memtorship', 'membership')).toBe(2);
     expect(levenshtein('', 'abc')).toBe(3);
     expect(levenshtein('same', 'same')).toBe(0);
+  });
+});
+
+describe('associate: answers written out of order', () => {
+  const EXAM = [
+    { label: '1', type: 'mcq' as const, text: 'Which algorithm is supervised?' },
+    { label: '2', type: 'mcq' as const, text: 'Which metric is used for regression?' },
+    { label: '21', type: 'written' as const, text: 'Define supervised learning.' },
+    { label: '25', type: 'written' as const, text: 'List out any 2 major applications of data science.' },
+    { label: '26', type: 'written' as const, text: 'Distinguish between structured and semi-structured data.' },
+  ];
+  const mcqLine = (text: string) => ({ ...line(text), flags: ['mcq_constrained'] });
+
+  it('starts a written answer out of order when the line copies the question, and MCQs written last', () => {
+    const r = associate(EXAM, [
+      line('21. Supervised learning uses labelled data'),
+      line('26. Distinguished between structured and semi-structured data'),
+      line('structured data is well organised'),
+      line('25 list out 2 major applications of data science'),
+      line('1. Financial sector'),
+      line('2. Transportation'),
+      mcqLine('1. D'),
+      mcqLine('2. C'),
+    ]);
+    expect(r.answers.map((a) => a.labelMatch)).toEqual(['explicit', 'explicit', 'explicit', 'inferred', 'explicit']);
+    expect(r.answers[0]!.texts).toEqual(['D']);
+    expect(r.answers[1]!.texts).toEqual(['C']);
+    // The numbered list inside answer 25 stays in answer 25: "1. Financial sector" is not an MCQ answer.
+    expect(r.answers[3]!.texts).toEqual(['25 list out 2 major applications of data science', '1. Financial sector', '2. Transportation']);
+    expect(r.answers[4]!.texts).toEqual(['Distinguished between structured and semi-structured data', 'structured data is well organised']);
+  });
+
+  it('does not jump back to an earlier question on a bare number the line does not back', () => {
+    const r = associate(EXAM, [line('25. two applications'), line('21. it uses tagged examples'), line('more text')]);
+    expect(r.answers[2]!.labelMatch).toBe('missing');
+    expect(r.answers[3]!.texts).toEqual(['two applications', '21. it uses tagged examples', 'more text']);
+  });
+
+  describe('a Q marker whose digit was read as a letter', () => {
+    const DEMO = [
+      { label: '1', type: 'mcq' as const, text: 'Which of these is a supervised learning task?' },
+      { label: '5', type: 'written' as const, text: 'Define machine learning.' },
+      { label: '6', type: 'written' as const, text: 'Explain the difference between classification and regression. Give one example of each.' },
+      { label: '7', type: 'written' as const, text: 'Why do we split a dataset into a training set and a test set?' },
+      { label: '8', type: 'written' as const, text: 'What is a confusion matrix?' },
+      { label: '9', type: 'written' as const, text: 'Give two ways to reduce overfitting.' },
+    ];
+
+    it('maps the marker to the next question expected ("QB." for Q8, "QG." for Q9)', () => {
+      expect(misreadMarker('QB. It is a table')).toEqual([8, 6]);
+      expect(misreadMarker('Que. something')).toEqual([]);
+      const r = associate(DEMO, [
+        line('Q5. Machine learning means the computer learns from data.'),
+        line('Q6. Classification gives classes. Regression is used for numbers.'),
+        line('Q7. We test the model on data it has not seen.'),
+        line('QB. It is a table used to check the accuracy of a classifier.'),
+        line('QG. ( a ) Use more data.'),
+      ]);
+      expect(r.answers[4]).toMatchObject({ labelMatch: 'inferred', located: { method: 'question_number' }, texts: ['It is a table used to check the accuracy of a classifier.'] });
+      expect(r.answers[5]).toMatchObject({ labelMatch: 'inferred', texts: ['( a ) Use more data.'] });
+      expect(r.answers[3]!.texts).toEqual(['We test the model on data it has not seen.']);
+    });
+
+    it("takes an out-of-order answer only when the line shares the question's wording", () => {
+      const r = associate(DEMO, [
+        line('QB. Classification predicts categories such as pass or fail. Regression predicts a number'),
+        line('Q5. ML is a method where a model learns from examples'),
+        line('Q7. To check performance on unseen data.'),
+      ]);
+      expect(r.answers[2]).toMatchObject({ labelMatch: 'inferred', texts: ['Classification predicts categories such as pass or fail. Regression predicts a number'] });
+      expect(r.answers[4]!.labelMatch).toBe('missing'); // not Q8: the line is about classification
+    });
+
+    it('ignores letter markers on papers that do not number answers with Q', () => {
+      const r = associate(DEMO, [line('5. Machine learning learns from data'), line('QB. It is a table')]);
+      expect(r.answers[4]!.labelMatch).toBe('missing');
+    });
   });
 });

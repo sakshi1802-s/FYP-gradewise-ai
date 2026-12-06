@@ -1,5 +1,5 @@
 import { clsx } from 'clsx';
-import { ClipboardCheck, FileText, GraduationCap, LayoutDashboard, LogOut, Menu, PenLine, TriangleAlert, X } from 'lucide-react';
+import { ClipboardCheck, FileText, GraduationCap, LayoutDashboard, LogOut, Menu, PenLine, TriangleAlert, Users, X } from 'lucide-react';
 import { Fragment, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { DotBackground } from './DotBackground';
@@ -22,6 +22,7 @@ function NavItems({ pending, expanded, onNavigate }: { pending: number; expanded
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, badge: 0, section: 'Grading' },
     { to: '/assessments', label: 'Assessments', icon: FileText, end: false, badge: 0, section: 'Grading' },
     { to: '/review', label: 'Review queue', icon: ClipboardCheck, end: false, badge: pending, section: 'Grading' },
+    { to: '/students', label: 'Students', icon: Users, end: false, badge: 0, section: 'Grading' },
     { to: '/handwriting', label: 'Handwriting data', icon: PenLine, end: false, badge: 0, section: 'Research' },
   ];
   return (
@@ -101,8 +102,8 @@ export function AppShell() {
           <div role="status" className="flex items-center justify-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-center text-sm text-warn">
             <TriangleAlert className="size-4 shrink-0" aria-hidden />
             <span>
-              <strong className="font-semibold">AI grading is not configured.</strong> Handwriting is still read by the GradeWise model; every answer goes to
-              you for manual marking until a grading API key is set on the server.
+              <strong className="font-semibold">AI grading is not configured.</strong> Handwriting is still read by the GradeWise model and multiple-choice
+              answers are still marked against the answer key; written answers go to you for manual marking until a grading API key is set on the server.
             </span>
           </div>
         )}

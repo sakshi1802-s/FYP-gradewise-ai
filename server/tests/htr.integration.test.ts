@@ -63,6 +63,8 @@ const rubric = (): AssessmentInput => ({
   answerLanguage: 'en',
   questions: [
     {
+      type: 'written',
+      correctOption: '',
       label: 'Q1',
       text: 'What is photosynthesis?',
       maxMarks: 3,
@@ -73,7 +75,7 @@ const rubric = (): AssessmentInput => ({
         { description: 'Names reactants and product', marks: 2 },
       ],
     },
-    { label: 'Q2', text: 'Powerhouse of the cell?', maxMarks: 1, modelAnswer: 'Mitochondria', gradingNotes: '', criteria: [{ description: 'Mitochondria', marks: 1 }] },
+    { type: 'written', correctOption: '', label: 'Q2', text: 'Powerhouse of the cell?', maxMarks: 1, modelAnswer: 'Mitochondria', gradingNotes: '', criteria: [{ description: 'Mitochondria', marks: 1 }] },
   ],
 });
 

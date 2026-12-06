@@ -80,6 +80,22 @@ const EnvSchema = z.object({
   /** First-pass (fast) model of the cascade; its model card is shown next to the main model's. */
   HTR_FAST_MODEL_DIR: opt(z.string().default(path.join(repoRoot, 'htr', 'models', 'small'))),
 
+  /**
+   * Grading memory (stage 4): a vector store of answer-key and teacher-marked answer embeddings.
+   * Similar teacher-marked answers are retrieved and shown to the grader as calibration examples.
+   */
+  GRADING_MEMORY: bool(true),
+  /** Local sentence-embedding model (ONNX, runs on the CPU in the Node process; no API key, no data leaves the server). */
+  EMBEDDING_MODEL: opt(z.string().default('Xenova/all-MiniLM-L6-v2')),
+  EMBEDDING_CACHE_DIR: opt(z.string().default(path.join(repoRoot, '.data', 'models'))),
+  /** "exact" = cosine search over the question's vectors in MongoDB (any MongoDB); "atlas" = Atlas Vector Search index. */
+  VECTOR_STORE: opt(z.enum(['exact', 'atlas']).default('exact')),
+  ATLAS_VECTOR_INDEX: opt(z.string().default('answer_memory_vector')),
+  /** How many similar teacher-marked answers to retrieve per answer. */
+  MEMORY_TOP_K: opt(z.coerce.number().int().min(1).max(10).default(3)),
+  /** With no Gemini key, use the HTR service only; with a key, fall back to Gemini Vision when htr-service is offline. */
+  HTR_FALLBACK_TO_VISION: bool(true),
+
   STORAGE_DRIVER: opt(z.enum(['local', 'gridfs']).default('local')),
   STORAGE_DIR: opt(z.string().default(path.join(repoRoot, '.data', 'storage'))),
 
@@ -143,6 +159,16 @@ export const config = {
     releaseDir: env.HTR_RELEASE_DIR,
     modelDir: env.HTR_MODEL_DIR,
     fastModelDir: env.HTR_FAST_MODEL_DIR,
+    fallbackToVision: env.HTR_FALLBACK_TO_VISION,
+  },
+  memory: {
+    // Off in automated tests unless a test injects an embedder (no model download in CI).
+    enabled: env.NODE_ENV === 'test' ? process.env.GRADING_MEMORY === 'true' : env.GRADING_MEMORY,
+    embeddingModel: env.EMBEDDING_MODEL,
+    cacheDir: env.EMBEDDING_CACHE_DIR,
+    store: env.VECTOR_STORE,
+    atlasIndex: env.ATLAS_VECTOR_INDEX,
+    topK: env.MEMORY_TOP_K,
   },
   storage: { driver: env.STORAGE_DRIVER, dir: env.STORAGE_DIR },
   worker: { concurrency: env.WORKER_CONCURRENCY, maxAttempts: env.JOB_MAX_ATTEMPTS },

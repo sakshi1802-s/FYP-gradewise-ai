@@ -103,6 +103,38 @@ class Recognizer:
                                   "tokens": int(vals.numel()), "seconds": dt}
         return [by_pos[i] for i in range(len(images))]
 
+    @torch.inference_mode()
+    def score_candidates(self, image, candidates: list[str], chunk: int = 64) -> list[float]:
+        """Total log-probability the model gives each candidate transcription of ONE line image
+        (teacher-forced decoding, laid out exactly like generation: decoder start, tokens, EOS).
+        Used to choose among a closed set of valid readings, e.g. "7. A" .. "7. D" for an MCQ line."""
+        from transformers.modeling_outputs import BaseModelOutput
+
+        pv = self.processor(images=[self.to_pil(image)], return_tensors="pt").pixel_values.to(self.device, dtype=self.model.dtype)
+        enc = self.model.encoder(pixel_values=pv).last_hidden_state
+        tok = self.processor.tokenizer
+        eos = tok.eos_token_id
+        start = self.model.generation_config.decoder_start_token_id
+        seqs = [tok(c, add_special_tokens=False).input_ids + [eos] for c in candidates]
+        totals: list[float] = []
+        for b in range(0, len(seqs), chunk):
+            part = seqs[b:b + chunk]
+            width = max(map(len, part))
+            labels = torch.full((len(part), width), -100, dtype=torch.long)
+            dec_in = torch.full((len(part), width), self.pad_id, dtype=torch.long)
+            for i, ids in enumerate(part):
+                labels[i, :len(ids)] = torch.tensor(ids)
+                dec_in[i, 0] = start
+                dec_in[i, 1:len(ids)] = torch.tensor(ids[:-1])
+            mask = (labels != -100).long()
+            out = self.model(encoder_outputs=BaseModelOutput(last_hidden_state=enc.expand(len(part), -1, -1)),
+                             decoder_input_ids=dec_in.to(self.device), decoder_attention_mask=mask.to(self.device))
+            logp = out.logits.float().log_softmax(-1)
+            lab = labels.to(self.device)
+            picked = logp.gather(-1, lab.clamp(min=0).unsqueeze(-1)).squeeze(-1).masked_fill(lab == -100, 0.0)
+            totals += picked.sum(-1).tolist()
+        return totals
+
 
 def image_sha(img: np.ndarray) -> str:
     return hashlib.sha1(np.ascontiguousarray(img).tobytes()).hexdigest()[:16]

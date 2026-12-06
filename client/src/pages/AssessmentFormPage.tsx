@@ -66,6 +66,8 @@ interface Imported {
 function NewAssessment() {
   const [imported, setImported] = useState<Imported | null>(null);
   const [round, setRound] = useState(0);
+  const [manual, setManual] = useState(false);
+  if (manual) return <RubricForm />;
   if (!imported) {
     return (
       <PageContainer>
@@ -80,6 +82,13 @@ function NewAssessment() {
             setImported({ result, papers, ...draftFromImport(result) });
           }}
         />
+        <p className="mt-4 text-sm text-fg-muted">
+          No answer key file, or no AI set up?{' '}
+          <button type="button" className="font-medium text-accent hover:underline" onClick={() => setManual(true)}>
+            Type the questions in yourself
+          </button>
+          . Multiple-choice questions only need the correct option.
+        </p>
       </PageContainer>
     );
   }

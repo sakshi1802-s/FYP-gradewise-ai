@@ -1,4 +1,5 @@
-import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, Copy, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { clsx } from 'clsx';
+import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, Copy, ListChecks, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button, IconButton } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -120,6 +121,31 @@ export function QuestionEditor({
           error={errors[`${p}.maxMarks`]}
           onChange={(e) => set('maxMarks', e.target.value)}
         />
+        <div role="radiogroup" aria-label="Question type" className="mb-0.5 inline-flex rounded-md border border-line bg-sunken p-0.5 text-sm">
+          {(['written', 'mcq'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="radio"
+              aria-checked={question.type === t}
+              onClick={() => set('type', t)}
+              className={clsx('rounded px-3 py-1.5 font-medium transition-colors', question.type === t ? 'bg-surface text-fg shadow-sm' : 'text-fg-muted hover:text-fg')}
+            >
+              {t === 'written' ? 'Written answer' : 'Multiple choice'}
+            </button>
+          ))}
+        </div>
+        {question.type === 'mcq' && (
+          <Input
+            label="Correct option"
+            wrapperClassName="w-32"
+            placeholder="e.g. B"
+            maxLength={20}
+            value={question.correctOption}
+            error={errors[`${p}.correctOption`]}
+            onChange={(e) => set('correctOption', e.target.value)}
+          />
+        )}
         <div className="ml-auto flex items-center gap-1 pb-1">
           <IconButton label="Move question up" disabled={index === 0} onClick={() => onMove(-1)}>
             <ArrowUp className="size-4" aria-hidden />
@@ -140,22 +166,33 @@ export function QuestionEditor({
         {note && <ImportNotice note={note} />}
         <Textarea label="Question" value={question.text} error={errors[`${p}.text`]} onChange={(e) => set('text', e.target.value)} />
         <Textarea
-          label="Answer key"
-          hint="The model answer the AI compares each student's response against."
-          rows={4}
+          label={question.type === 'mcq' ? 'Answer key (optional)' : 'Answer key'}
+          hint={question.type === 'mcq' ? 'Optional: the text of the correct option, shown to you on the review screen.' : "The model answer the AI compares each student's response against."}
+          rows={question.type === 'mcq' ? 2 : 4}
           value={question.modelAnswer}
           error={errors[`${p}.modelAnswer`]}
           onChange={(e) => set('modelAnswer', e.target.value)}
         />
-        <Textarea
+        {question.type === 'written' && (
+          <Textarea
           label="Grading notes (optional)"
           hint='Extra instructions for the grader, for example "accept any two valid examples".'
           rows={2}
           value={question.gradingNotes}
           error={errors[`${p}.gradingNotes`]}
           onChange={(e) => set('gradingNotes', e.target.value)}
-        />
+          />
+        )}
 
+        {question.type === 'mcq' ? (
+          <p className="flex items-start gap-2 rounded-lg border border-line bg-sunken/60 px-3 py-2.5 text-sm text-fg-muted">
+            <ListChecks className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
+            <span>
+              Graded by matching the option the student wrote with the correct option: full marks or zero, no AI model involved. If the option cannot be read clearly, the answer
+              comes to you for review instead of being marked wrong.
+            </span>
+          </p>
+        ) : (
         <fieldset>
           <legend className="mb-2 text-sm font-medium text-fg">Marking criteria</legend>
           <ul className="space-y-2">
@@ -206,6 +243,7 @@ export function QuestionEditor({
             <MarksBalanceNote question={question} error={errors[`${p}.criteria`]} />
           </div>
         </fieldset>
+        )}
       </div>
     </Card>
   );

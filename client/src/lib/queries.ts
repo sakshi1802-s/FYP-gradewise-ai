@@ -19,6 +19,9 @@ import type {
   Submission,
   SubmissionDetailResponse,
   SubmissionListResponse,
+  StudentDetailResponse,
+  StudentListResponse,
+  StudentUpdate,
   SubmissionUpdate,
   UploadFields,
   UploadResponse,
@@ -41,6 +44,8 @@ export const qk = {
   globalQueue: ['review-queue'] as const,
   submission: (id: string) => ['submission', id] as const,
   history: (evaluationId: string) => ['evaluation', evaluationId, 'history'] as const,
+  students: ['students'] as const,
+  student: (key: string) => ['students', key] as const,
 };
 
 /** Refresh everything that can change when marks, papers or rubrics change. */
@@ -49,6 +54,7 @@ function refreshAfterChange(qc: QueryClient, assessmentId?: string): Promise<unk
     qc.invalidateQueries({ queryKey: qk.assessments }),
     qc.invalidateQueries({ queryKey: qk.dashboard }),
     qc.invalidateQueries({ queryKey: qk.globalQueue }),
+    qc.invalidateQueries({ queryKey: qk.students }),
   ];
   if (assessmentId) jobs.push(qc.invalidateQueries({ queryKey: qk.assessment(assessmentId) }));
   return Promise.all(jobs);
@@ -66,6 +72,16 @@ export const useHealth = () =>
 
 export const useDashboard = () =>
   useQuery({ queryKey: qk.dashboard, queryFn: () => api.get<DashboardResponse>('/dashboard') });
+
+export const useStudents = () =>
+  useQuery({ queryKey: qk.students, queryFn: () => api.get<StudentListResponse>('/students') });
+
+export const useStudent = (key: string | undefined) =>
+  useQuery({
+    queryKey: qk.student(key ?? ''),
+    queryFn: () => api.get<StudentDetailResponse>(`/students/${encodeURIComponent(key ?? '')}`),
+    enabled: !!key,
+  });
 
 export const useAssessments = () =>
   useQuery({ queryKey: qk.assessments, queryFn: () => api.get<AssessmentListResponse>('/assessments') });
@@ -287,6 +303,19 @@ export function useReopenEvaluation() {
       applyEvaluationResponse(qc, res);
       void qc.invalidateQueries({ queryKey: qk.history(res.evaluation.id) });
       return refreshAfterChange(qc, res.evaluation.assessmentId);
+    },
+  });
+}
+
+/** The teacher's own record keeping for a student (class and notes). */
+export function useUpdateStudent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, input }: { key: string; input: StudentUpdate }) =>
+      api.put<StudentDetailResponse>(`/students/${encodeURIComponent(key)}`, input),
+    onSuccess: (res) => {
+      qc.setQueryData(qk.student(res.student.key), res);
+      return qc.invalidateQueries({ queryKey: qk.students, exact: true });
     },
   });
 }

@@ -96,6 +96,9 @@ export function identityFromFileName(fileName: string): { studentName: string; s
       studentId = t.toUpperCase();
     } else if (/^\p{L}{2,}$/u.test(t) && !NOISE.test(t)) {
       nameParts.push(t.charAt(0).toUpperCase() + t.slice(1).toLowerCase());
+    } else if (/^\d{1,3}$/.test(t) && nameParts.length > 0) {
+      // "Student_12.pdf": a short number right after a name tells students apart ("Student 12").
+      nameParts.push(t);
     }
   }
   return { studentName: nameParts.join(' ').slice(0, 120), studentId: studentId.slice(0, 60) };

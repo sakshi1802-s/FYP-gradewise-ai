@@ -10,6 +10,8 @@ import { HandwritingPage } from '@/pages/HandwritingPage';
 import { LoginPage, RegisterPage } from '@/pages/AuthPages';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { ReviewInboxPage } from '@/pages/ReviewInboxPage';
+import { StudentDetailPage } from '@/pages/StudentDetailPage';
+import { StudentsPage } from '@/pages/StudentsPage';
 
 function FullScreenLoading() {
   return (
@@ -56,6 +58,8 @@ export const router = createBrowserRouter([
         lazy: async () => ({ Component: (await import('@/pages/ReviewPage')).ReviewPage }),
       },
       { path: '/review', element: <ReviewInboxPage /> },
+      { path: '/students', element: <StudentsPage /> },
+      { path: '/students/:key', element: <StudentDetailPage /> },
       { path: '/handwriting', element: <HandwritingPage /> },
       {
         path: '/handwriting/:docId',

@@ -2,6 +2,7 @@ import { TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { Extraction, Submission } from '@gradewise/shared';
 import { MockBadge, SubmissionStatusBadge } from '@/components/domain/badges';
+import { PipelineTrace } from '@/components/review/PipelineTrace';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { formatMarks } from '@/lib/format';
 
@@ -51,6 +52,7 @@ export function StudentHeader({ submission: s, extraction }: { submission: Submi
           </>
         )}
       </p>
+      <PipelineTrace steps={s.pipeline ?? []} />
     </div>
   );
 }

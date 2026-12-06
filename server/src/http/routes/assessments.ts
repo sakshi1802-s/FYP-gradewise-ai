@@ -21,6 +21,8 @@ import { config } from '../../config';
 import { logger } from '../../logger';
 import { enqueueSubmission, workerStatus } from '../../jobs/queue';
 import { Assessment, type AssessmentDoc, AuditEvent, Evaluation, type IStoredFile, Submission } from '../../models';
+import { rememberDecision } from '../../memory';
+import { normalizeOption } from '../../pipeline/mcq';
 import { importAssessment } from '../../services/assessmentImport';
 import { audit, deleteAssessmentCascade, refreshSubmissionStatus, studentLabelOf } from '../../services/domain';
 import { buildInsights, buildResults, buildReviewQueue, resultsToCsv } from '../../services/reports';
@@ -53,6 +55,8 @@ function questionsFromInput(input: AssessmentInput, existing?: AssessmentDoc) {
   const keep = (id?: string) => (id && known.has(id) ? new Types.ObjectId(id) : new Types.ObjectId());
   return input.questions.map((q) => ({
     _id: keep(q.id),
+    type: q.type ?? 'written',
+    correctOption: q.type === 'mcq' ? normalizeOption(q.correctOption ?? '') : '',
     label: q.label,
     text: q.text,
     maxMarks: q.maxMarks,
@@ -191,6 +195,8 @@ assessmentsRouter.post('/:id/duplicate', async (req, res) => {
     description: source.description,
     answerLanguage: source.answerLanguage ?? 'en',
     questions: source.questions.map((q) => ({
+      type: q.type ?? 'written',
+      correctOption: q.correctOption ?? '',
       label: q.label,
       text: q.text,
       maxMarks: q.maxMarks,
@@ -370,6 +376,8 @@ assessmentsRouter.post('/:id/evaluations/bulk-approve', async (req, res) => {
     );
     if (result.modifiedCount === 1) {
       approved += 1;
+      const question = assessment.questions.find((q) => String(q._id) === String(e.questionId));
+      if (question) void rememberDecision({ ...e.toObject(), decision: { ...e.decision, finalMarks: e.ai.suggestedMarks } }, question);
       events.push({
         action: 'evaluation.bulk_approved' as const,
         actor: user,

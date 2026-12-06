@@ -8,6 +8,7 @@ import { aiProviderInfo } from './ai';
 import { config } from './config';
 import { csrfGuard, errorHandler, HttpError, requireAuth } from './http/errors';
 import { assessmentsRouter } from './http/routes/assessments';
+import { studentsRouter } from './http/routes/students';
 import { authRouter } from './http/routes/auth';
 import { htrRouter } from './http/routes/htr';
 import { evaluationsRouter, overviewRouter, submissionsRouter } from './http/routes/review';
@@ -52,6 +53,7 @@ export function createApp(): Express {
   api.use('/submissions', submissionsRouter);
   api.use('/evaluations', evaluationsRouter);
   api.use('/htr', htrRouter);
+  api.use('/students', studentsRouter);
   api.use('/', overviewRouter);
   api.use(() => {
     throw new HttpError(404, 'NOT_FOUND', 'Unknown API route');
