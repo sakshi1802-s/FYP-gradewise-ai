@@ -44,7 +44,7 @@ Asked for by the supervisor: a clearly defined pipeline, and where and how a vec
   - MCQ option read correctly 44.9% (old 36.9%), unclear and sent to the teacher 50.4%, read wrongly 4.8% (old 2.4%);
   - routing: 38.7% of MCQ suggestions are routine and 2.9% of those carry a wrong mark, vs 19.4% of flagged ones; with the old rule every MCQ was flagged;
   - grading memory, trained on students 1–15 and tested on 16–50: 3-nearest marked answers MAE 0.46 vs question-mean 0.50 (out of 2); the strict estimate applies to only 2.6% of answers;
-  - written-answer AI grading was not measured (no key).
+  - written-answer AI grading was not measured (no key). Later the same day, with a key: demo set 17/19 written answers exact (MAE 0.08), 12/12 routine exact, both differences flagged.
 - **Tests:** server 103, client 59; typecheck clean.
 
 ## Sprint 2026-12-04/05 (literature-survey gaps, speed, multilingual, answer location)

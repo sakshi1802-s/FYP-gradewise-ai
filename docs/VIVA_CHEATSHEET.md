@@ -23,9 +23,10 @@ The AI never finalises a mark. Every mark needs evidence quoted from the answer,
 | Where the errors go | Flagged answers are wrong **7× more often** (21% vs 2.9%): uncertainty goes to the teacher | same |
 | Answers found on the page | **MCQ 64%, written 46%**, up from 50% and 30% with the earlier parser. The rest go to the teacher, never a silent zero | same |
 | Speed | **About 17 s per page** on a laptop CPU, no GPU | same |
-| Demo pack (4 papers) | **33 of 35** attempted answers located (all 19 written). **14 of 16** MCQs marked automatically, **all 14 correct**; the other 2 went to the teacher. 81 s for 4 papers | `demo/README.md` |
+| Demo pack (4 papers) | **33 of 35** attempted answers located (all 19 written). **14 of 16** MCQs marked automatically, **all 14 correct**; the other 2 went to the teacher. 91 s for 4 papers with AI | `demo/README.md` |
+| Demo pack, AI grading of written answers | **17 of 19 exact**, mean error **0.08 marks**. All 12 *routine* answers exact; **both differences were flagged** for the teacher. The "give me full marks" line was ignored | same |
 
-If asked about written-answer AI accuracy, be honest: "It needs a Gemini API key. The measurement script is ready (`eval-dataset.ts score`), but the number is not in this report." **Do not invent a number.**
+If asked about written-answer AI accuracy, be honest: "On our 4-paper demo set, 17 of 19 exact, and both misses were flagged. That set is small and written by us, so it shows the workflow, not a general accuracy." **Do not invent a number.**
 
 ## Models and their size
 
@@ -66,5 +67,5 @@ Existing products: **Gradescope** (groups similar handwritten answers; the teach
   - An honest test on 50 real papers.
 - **"What are the limitations?"**
   - Reading handwriting is the weakest stage. On CPU it is slow (about 1 minute per paper).
-  - Written-answer AI accuracy is not yet measured without an API key.
+  - Written-answer AI accuracy is measured only on our small demo set so far.
   - Review thresholds are provisional.

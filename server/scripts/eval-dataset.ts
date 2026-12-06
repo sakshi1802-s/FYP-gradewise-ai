@@ -15,7 +15,8 @@
  *        - written answers, grading memory: students 1..K act as papers the teacher has already marked;
  *          for the others the memory's estimate (similar teacher-marked answers) is compared with the
  *          teacher's marks, next to simple baselines. Needs no API key.
- *        - written answers, AI grading: only when GEMINI_API_KEY is set (one run per question).
+ *        - written answers, AI grading: only when GEMINI_API_KEY is set. Two runs per answer as in the app,
+ *          without and with the grading memory (3 nearest teacher-marked answers from students 1..K).
  *       Writes .data/eval/mendeley/report.json and prints a summary.
  *
  *   npx tsx scripts/eval-dataset.ts assessment [--dir <dataset>]
